@@ -14,6 +14,7 @@ Installers are **not** inside the code folders — they are on each app's
 | App | Android | Windows |
 |-----|---------|---------|
 | **001 RenewWatch** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewwatch-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewwatch-v0.1.0/RenewWatch_0.1.0_x64-setup.exe) |
+| **002 VersionDusk** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/versiondusk-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/versiondusk-v0.1.0/VersionDusk_0.1.0_x64-setup.exe) |
 
 All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 Installers are unsigned (free-only), so Windows SmartScreen / Android
@@ -25,7 +26,7 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | # | ID | App | Tier | Status |
 |---|----|-----|------|--------|
 | 001 | O37 | [RenewWatch](apps/001-renewwatch/) — Certificate & Secret Expiration Monitor | A | Released v0.1.0, checked on PC + mobile |
-| 002 | N152 | [VersionDusk](apps/002-versiondusk/) — API Deprecation Tracker | A | Built, installers pending release |
+| 002 | N152 | [VersionDusk](apps/002-versiondusk/) — API Deprecation Tracker | A | Released v0.1.0, awaiting Adventurer check |
 | 003 | N132 | Security Exception Register | A | Queued |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
