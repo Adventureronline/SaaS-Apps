@@ -38,10 +38,11 @@ jobs:
       - run: npm ci
       - run: node scripts/make-icons.mjs
       - uses: tauri-apps/tauri-action@v0
-        env: { GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} }
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/001-renewwatch
-          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
-          releaseName: ${{ startsWith(github.ref, 'refs/tags/') && format('RenewWatch {0}', github.ref_name) || '' }}
+          tagName: "${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}"
+          releaseName: "${{ startsWith(github.ref, 'refs/tags/') && format('RenewWatch {0}', github.ref_name) || '' }}"
           releaseDraft: false
           prerelease: false
