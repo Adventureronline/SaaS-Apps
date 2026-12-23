@@ -1,0 +1,86 @@
+# RenewWatch — Certificate & Secret Expiration Monitor
+
+App #001 of the SaaS 200 campaign (idea O37, Tier A). A downloadable,
+local-first expiration ledger for Windows and Android: TLS certificates,
+secret/API-key rotation dates, domains and licences — tracked before they
+lapse, with exact dates and exact days remaining. **Secret values are never
+stored** — names, owners and dates only, and the app actively refuses input
+that looks like a pasted key or private-key block.
+
+## Who it is for
+
+Solo builders, small teams and IT owners who keep expiry dates in spreadsheets
+and get bitten by silent lapses: an expired certificate, a forgotten API-key
+rotation, a domain that did not auto-renew.
+
+## Download & install
+
+Installers are built by GitHub Actions and attached to GitHub Releases
+(tag `renewwatch-v*`, or run the *Build RenewWatch installers* workflow
+manually from the Actions tab):
+
+- **Android:** download `app-debug.apk` from the release, open it, allow
+  "install unknown apps" for your browser/file manager when Android asks.
+- **Windows:** download the NSIS installer (`RenewWatch_*.exe`) or MSI and run
+  it. It is unsigned (free-only campaign), so SmartScreen may warn — choose
+  *More info → Run anyway*.
+
+## Features
+
+- **Horizon triage:** urgency bands (Expired / ≤7d / ≤30d / ≤90d / Healthy) as
+  filters, owner chips, renewal queue soonest-first, Escapement Horizon Gauge
+  (90-day notched ruler) on every record.
+- **Inventory ledger:** search, type filter, sort; dense ticket list.
+- **Inspector:** exact ISO expiry (UTC) + exact days, renewal checklist,
+  Mark Renewed (rolls the date by the record's cycle), audit log.
+- **Live Probe:** type a real hostname — domain registration expiry from the
+  registry via RDAP (IANA bootstrap) and latest publicly-logged TLS
+  certificate via the Cert Spotter CT-log API, as a diagnostic ticket you can
+  turn into a record in one tap.
+- **Data & Vault:** CSV import with dry-run preview and secret-row blocking,
+  CSV export, JSON backup/restore, sample data (opt-in, clearable),
+  notification thresholds, privacy statement.
+- **Notifications:** scheduled local notifications on Android at each record's
+  thresholds; web fallback where the platform allows.
+- Distinct "Tactile Maintenance Log" design (see `docs/DESIGN.md`), page
+  transitions, reduced-motion respected, desktop sidebar + mobile bottom-nav.
+
+## Privacy
+
+Offline-first, zero telemetry, no account, no RenewWatch server. Records live
+in the app's local storage on your device. The only network calls are the
+live probe's public RDAP / CT-log lookups for hostnames you type.
+
+## Honest limits
+
+- CT-log evidence shows the latest certificate **issued and publicly logged**
+  for a hostname — strong evidence, not proof of what the server presents
+  right now. A direct TLS handshake check needs a small serverless endpoint;
+  that is the planned next slice (see `docs/DESIGN.md` / roadmap).
+- Some domain registries do not send CORS headers, so their RDAP answer may
+  be unreadable in-app; RenewWatch says so plainly instead of guessing.
+- Public CT/RDAP APIs are rate-limited; heavy probing can hit 429s.
+- Windows installer is unsigned; Android APK is debug-signed for direct
+  install (not Play Store). iOS is not built (needs paid Apple account).
+
+## Develop
+
+```bash
+npm install
+npm test          # vitest unit tests (date/urgency/renewal/CSV/secret detection)
+npm run build     # typecheck + production build
+npm run dev       # local UI preview
+node scripts/probe-proof.mjs   # live-probe endpoint proof on real domains
+npm run icons     # regenerate Tauri/Android icons from public/icon.svg
+npx cap sync android           # sync web build into the Android project
+```
+
+Stack: React + TypeScript + Vite, Capacitor (Android), Tauri (Windows).
+Installers: `.github/workflows/build-renewwatch.yml` at the repo root.
+
+## Roadmap
+
+1. Serverless TLS-handshake checker (presented-certificate proof) as an
+   optional switch-on endpoint.
+2. Cloud sync/accounts only if Adventurer confirms the app and wants it.
+3. Play Store / signed Windows builds if the campaign goes commercial.

@@ -1,0 +1,2 @@
+example.com: domain expires 2027-08-13 (RDAP https://rdap.verisign.com/com/v1/) | latest CT cert expires 2027-02-22, issuer SSL.com, issued 2026-11-24
+google.com: domain expires 2028-09-14 (RDAP https://rdap.verisign.com/com/v1/) | latest CT cert expires 2027-01-13, issuer Google Trust Services, issued 2026-10-15
