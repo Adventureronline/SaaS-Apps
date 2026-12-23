@@ -15,9 +15,15 @@ rotation, a domain that did not auto-renew.
 
 ## Download & install
 
+**Direct downloads (v0.1.0, no sign-in needed):**
+
+- **Android:** [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewwatch-v0.1.0/app-debug.apk)
+- **Windows:** [RenewWatch_0.1.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewwatch-v0.1.0/RenewWatch_0.1.0_x64-setup.exe)
+  (or the [MSI](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewwatch-v0.1.0/RenewWatch_0.1.0_x64_en-US.msi))
+
+Release page: https://github.com/Adventureronline/SaaS-Apps/releases/tag/renewwatch-v0.1.0
 Installers are built by GitHub Actions and attached to GitHub Releases
-(tag `renewwatch-v*`, or run the *Build RenewWatch installers* workflow
-manually from the Actions tab):
+(tag `renewwatch-v*`):
 
 - **Android:** download `app-debug.apk` from the release, open it, allow
   "install unknown apps" for your browser/file manager when Android asks.
