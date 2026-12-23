@@ -1,0 +1,16 @@
+nodejs: HTTP 200, access-control-allow-origin=*
+  cycle 26: released 2026-05-05, latest 26.15.1, EOL 2029-04-30
+  cycle 25: released 2025-10-15, latest 25.9.0, EOL 2026-06-01
+  cycle 24: released 2025-05-06, latest 24.24.0, EOL 2028-04-30
+  cycle 23: released 2024-10-16, latest 23.11.1, EOL 2025-06-01
+python: HTTP 200, access-control-allow-origin=*
+  cycle 3.15: released 2026-10-09, latest 3.15.3, EOL 2031-10-31
+  cycle 3.14: released 2025-10-07, latest 3.14.11, EOL 2030-10-31
+  cycle 3.13: released 2024-10-07, latest 3.13.18, EOL 2029-10-31
+  cycle 3.12: released 2023-10-02, latest 3.12.16, EOL 2028-10-31
+react: HTTP 200, access-control-allow-origin=*
+  cycle 19: released 2024-12-05, latest 19.3.1, EOL false
+  cycle 18: released 2022-03-29, latest 18.3.1, EOL false
+  cycle 17: released 2020-10-20, latest 17.0.2, EOL false
+  cycle 16: released 2017-09-26, latest 16.14.0, EOL false
+checked at 2026-12-23T17:26:59.521Z
