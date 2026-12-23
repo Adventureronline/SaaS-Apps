@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="512" height="512" fill="#f4f1e8"/>
+<rect x="72" y="56" width="368" height="400" fill="#fffdf6" stroke="#141310" stroke-width="14"/>
+<path d="M116 140h280M116 196h280M116 252h190" stroke="#141310" stroke-width="13"/>
+<g transform="rotate(-14 256 356)">
+<rect x="118" y="300" width="276" height="112" fill="none" stroke="#c8102e" stroke-width="16"/>
+<text x="256" y="375" font-family="Georgia, serif" font-size="58" font-weight="bold" letter-spacing="6" fill="#c8102e" text-anchor="middle">WAIVED</text>
+</g>
+</svg>

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">WaiverLedger</string>
+    <string name="title_activity_main">WaiverLedger</string>
+    <string name="package_name">com.adventurer.waiverledger</string>
+    <string name="custom_url_scheme">com.adventurer.waiverledger</string>
+</resources>
