@@ -25,7 +25,7 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | # | ID | App | Tier | Status |
 |---|----|-----|------|--------|
 | 001 | O37 | [RenewWatch](apps/001-renewwatch/) — Certificate & Secret Expiration Monitor | A | Released v0.1.0, checked on PC + mobile |
-| 002 | N152 | API Deprecation Tracker | A | Queued |
+| 002 | N152 | [VersionDusk](apps/002-versiondusk/) — API Deprecation Tracker | A | Built, installers pending release |
 | 003 | N132 | Security Exception Register | A | Queued |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
