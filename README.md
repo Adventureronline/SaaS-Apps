@@ -16,6 +16,7 @@ Installers are **not** inside the code folders — they are on each app's
 | **001 RenewWatch** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewwatch-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewwatch-v0.1.0/RenewWatch_0.1.0_x64-setup.exe) |
 | **002 VersionDusk** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/versiondusk-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/versiondusk-v0.1.0/VersionDusk_0.1.0_x64-setup.exe) |
 | **003 WaiverLedger** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/waiverledger-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/waiverledger-v0.1.0/WaiverLedger_0.1.0_x64-setup.exe) |
+| **004 ModelDocket** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/modeldocket-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/modeldocket-v0.1.0/ModelDocket_0.1.0_x64-setup.exe) |
 
 All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 Installers are unsigned (free-only), so Windows SmartScreen / Android
@@ -29,7 +30,7 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 001 | O37 | [RenewWatch](apps/001-renewwatch/) — Certificate & Secret Expiration Monitor | A | Released v0.1.0, checked on PC + mobile |
 | 002 | N152 | [VersionDusk](apps/002-versiondusk/) — API Deprecation Tracker | A | Released v0.1.0, awaiting Adventurer check |
 | 003 | N132 | [WaiverLedger](apps/003-waiverledger/) — Security Exception Register | A | Released v0.1.0, awaiting Adventurer check |
-| 004 | N137 | [ModelDocket](apps/004-modeldocket/) — AI Model Inventory & Governance Register | A | Built, installers pending release |
+| 004 | N137 | [ModelDocket](apps/004-modeldocket/) — AI Model Inventory & Governance Register | A | Released v0.1.0, awaiting Adventurer check |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
