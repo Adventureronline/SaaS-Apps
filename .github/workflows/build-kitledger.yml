@@ -31,7 +31,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx cap add android
-      - run: npm run make-icons
+      - run: node scripts/make-icons.mjs
       - run: npx cap sync android
       - name: Build debug APK
         working-directory: apps/006-kitledger/android
@@ -61,7 +61,7 @@ jobs:
           cache-dependency-path: apps/006-kitledger/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
-      - run: npm run make-icons
+      - run: node scripts/make-icons.mjs
       - name: Build Tauri app
         run: npx tauri build
       - uses: actions/upload-artifact@v7
