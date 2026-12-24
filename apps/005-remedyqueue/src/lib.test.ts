@@ -1,0 +1,65 @@
+import { describe, it, expect } from 'vitest';
+import { DEFAULT_SLA, Finding, addDays, agingBucket, cvssFromVector, dueDate, findingsFromCsv, findingsToCsv, isOverdue, normalizeCve, parseEpss, parseKevCatalog, parseOsv, priority, queueOrder, samples, severityOf } from './lib';
+const base = (p: Partial<Finding>): Finding => ({ id: 'x', cve: 'CVE-2021-44228', title: 't', asset: 'a', cvss: 10, epss: null, kev: false, kevDue: '', exposure: 'internal', importance: 'normal', owner: '', status: 'new', discovered: '2026-12-20', dueOverride: '', fix: '', evidence: '', source: '', history: [], ...p });
+describe('SLA math', () => {
+  it('leap year addDays', () => { expect(addDays('2024-02-28', 1)).toBe('2024-02-29'); expect(addDays('2024-02-28', 365)).toBe('2025-02-27'); });
+  it('due by severity policy', () => {
+    expect(dueDate(base({ cvss: 9.8 }), DEFAULT_SLA)).toBe('2026-12-27');
+    expect(dueDate(base({ cvss: 5 }), DEFAULT_SLA)).toBe('2027-01-19');
+  });
+  it('KEV due date wins if sooner, override wins over all', () => {
+    expect(dueDate(base({ kev: true, kevDue: '2026-12-22' }), DEFAULT_SLA)).toBe('2026-12-22');
+    expect(dueDate(base({ kev: true, kevDue: '2026-12-22', dueOverride: '2027-01-05' }), DEFAULT_SLA)).toBe('2027-01-05');
+  });
+  it('overdue only when open', () => {
+    expect(isOverdue(base({}), DEFAULT_SLA, '2026-12-28')).toBe(true);
+    expect(isOverdue(base({ status: 'fixed' }), DEFAULT_SLA, '2026-12-28')).toBe(false);
+    expect(agingBucket(base({ discovered: '2026-09-01' }), '2026-12-24')).toBe('90d+');
+  });
+});
+describe('priority', () => {
+  it('KEV internet critical outranks low isolated', () => {
+    const hot = base({ kev: true, exposure: 'internet', epss: 0.99 });
+    const cold = base({ cve: 'CVE-2020-0001', cvss: 2, exposure: 'isolated', discovered: '2026-12-23' });
+    expect(priority(hot, DEFAULT_SLA, '2026-12-24').score).toBeGreaterThan(priority(cold, DEFAULT_SLA, '2026-12-24').score);
+    expect(queueOrder([cold, hot], DEFAULT_SLA, '2026-12-24')[0]).toBe(hot);
+    expect(priority(hot, DEFAULT_SLA, '2026-12-24').band).toBe('P1'); expect(priority(hot, DEFAULT_SLA, '2026-12-24').score).toBe(88);
+  });
+  it('severity bands', () => { expect(severityOf(9)).toBe('critical'); expect(severityOf(7)).toBe('high'); expect(severityOf(0)).toBe('none'); expect(severityOf(null)).toBe('medium'); });
+});
+describe('CVSS vector', () => {
+  it('Log4Shell vector = 10.0, Rapid Reset = 7.5', () => {
+    expect(cvssFromVector('CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H')).toBe(10);
+    expect(cvssFromVector('CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H')).toBe(7.5);
+    expect(cvssFromVector('garbage')).toBeNull();
+  });
+});
+describe('live parsers (real shapes)', () => {
+  it('OSV', () => {
+    const r = parseOsv({ summary: 'Xz: malicious code', details: 'Malicious code was discovered...', published: '2024-03-29T00:00:00Z', severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H' }] }, 'CVE-2024-3094');
+    expect(r.cvss).toBe(10); expect(r.title).toContain('Xz');
+  });
+  it('EPSS', () => {
+    const r = parseEpss({ data: [{ cve: 'CVE-2021-44228', epss: '0.999990000', percentile: '1.000000000' }] }, 'CVE-2021-44228');
+    expect(r.epss).toBeCloseTo(0.99999); expect(parseEpss({ data: [] }, 'CVE-1').epss).toBeNull();
+  });
+  it('KEV catalog', () => {
+    const m = parseKevCatalog({ vulnerabilities: [{ cveID: 'CVE-2021-44228', dueDate: '2021-12-24', vulnerabilityName: 'Apache Log4j2 RCE', dateAdded: '2021-12-10' }] });
+    expect(m.get('CVE-2021-44228')?.dueDate).toBe('2021-12-24');
+  });
+  it('normalizeCve', () => { expect(normalizeCve('see cve-2021-44228.')).toBe('CVE-2021-44228'); expect(normalizeCve('nope')).toBe(''); });
+});
+describe('CSV', () => {
+  const csv = 'CVE,Host,CVSS,Owner,First Seen,Status\nCVE-2021-44228,web-01,10.0,Platform,2026-12-20,open\nCVE-2021-44228,web-01,10.0,Platform,2026-12-20,open\nCVE-2023-44487,edge,7.5,Network,2026-12-01,triaged';
+  it('import + dedupe', () => {
+    const { rows, skipped } = findingsFromCsv(csv, [], '2026-12-24');
+    expect(rows.length).toBe(2); expect(skipped.length).toBe(1); expect(rows[0].status).toBe('new');
+  });
+  it('export roundtrip + formula guard', () => {
+    const out = findingsToCsv([base({ title: '=SUM(A1)', owner: 'x,y' })], DEFAULT_SLA);
+    expect(out).toContain("'=SUM(A1)"); expect(out).toContain('"x,y"');
+    const back = findingsFromCsv(out, [], '2026-12-24');
+    expect(back.rows[0].cve).toBe('CVE-2021-44228');
+  });
+  it('samples labelled', () => { expect(samples('2026-12-24').every(s => s.sample)).toBe(true); });
+});

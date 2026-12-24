@@ -1,0 +1,57 @@
+# RemedyQueue — Vulnerability Remediation Tracker
+
+App #005 of the SaaS 200 campaign (idea O39). Downloadable Windows + Android
+app, local-first, no login.
+
+**Simple version:** the scanner finds 500 holes — which do we fix first, who
+owns each, and are we past deadline? A critical, known-exploited CVE on an
+internet server due in days outranks a low finding on a test laptop, and
+RemedyQueue shows exactly why.
+
+## ⬇ Download
+
+- Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.0/app-debug.apk)
+- Windows: [RemedyQueue_0.1.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.0/RemedyQueue_0.1.0_x64-setup.exe) · [MSI](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.0/RemedyQueue_0.1.0_x64_en-US.msi)
+- Release page: https://github.com/Adventureronline/SaaS-Apps/releases/tag/remedyqueue-v0.1.0
+
+Unsigned installers (free-only): Windows SmartScreen *More info → Run anyway*,
+Android *Install anyway*.
+
+## What it does
+
+- **Priority queue** — transparent 100-point heuristic: CVSS band (25) + EPSS
+  exploit probability (20) + CISA KEV known-exploited (25) + exposure (15) +
+  asset importance (15). Bands P1 (75+) / P2 / P3 / P4; KEV is always P1,
+  internet-facing critical is at least P2. Every card shows the breakdown and
+  "why urgent". Missing CVSS/EPSS is shown as unknown, never scored as zero risk.
+- **Live CVE lookup (real input, no key)** — paste a CVE ID: OSV.dev summary +
+  CVSS vector (base score computed in-app), FIRST EPSS probability/percentile,
+  CISA KEV status. Proof: `docs/live-cve-proof.txt`
+  (`node scripts/cve-proof.mjs`) — e.g. CVE-2021-44228 CVSS 10.0, EPSS 99.999%,
+  KEV-listed; CVE-2024-3094 EPSS 90.9%, not in KEV.
+- **SLA clock** — due dates from discovery: Critical 7d, High 14d, Medium 30d,
+  Low 90d, KEV target 3d (configurable; recommended defaults, not compliance).
+  Overdue flags, aging buckets, SLA compliance %, owner workload, kanban board.
+- **Scanner CSV import** — auto column mapping, dry-run preview, dedupe on
+  CVE+asset preserving history. CSV export (formula-injection neutralized),
+  JSON backup/restore, printable report (overdue first).
+- **Alerts** — due/overdue Android local notifications + web fallback.
+- Opt-in labelled samples; empty state starts from lookup/import.
+
+## Honest limits
+
+- RemedyQueue tracks remediation; it does **not** scan anything.
+- CISA's KEV feed sends no CORS header, so in-app fetch may be blocked —
+  import the KEV catalog JSON in the Lookup screen instead; KEV status is
+  shown as *unknown* until checked, never guessed.
+- Priority score is an explainable heuristic, not a risk verdict. SLA
+  defaults are recommendations, not a compliance standard.
+- Data stays on-device; JSON backup moves PC ↔ phone. CVE lookups send only
+  the CVE ID to OSV.dev / FIRST / CISA.
+
+## Develop
+
+React + TypeScript + Vite, Capacitor (Android), Tauri (Windows).
+`npm test` (14 vitest tests) · `npm run build` · icons `node scripts/make-icons.mjs`.
+Installers are built by `.github/workflows/build-remedyqueue.yml` on tag
+`remedyqueue-v*`.
