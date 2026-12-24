@@ -1,0 +1,10 @@
+KitLedger live MAC/OUI proof — checked 2026-12-24T16:02:03Z
+Reproduce: node scripts/mac-proof.mjs
+manuf HTTP 200 ACAO * bytes 3211537
+registry prefixes 59220
+3C:22:FB:00:00:01 -> prefix registered to Apple, Inc.
+F8:BC:12:00:00:01 -> prefix registered to Dell Inc.
+00:00:0C:00:00:01 -> prefix registered to Cisco Systems, Inc
+00:50:56:00:00:01 -> prefix registered to VMware, Inc.
+DC:A6:32:00:00:01 -> prefix registered to Raspberry Pi Trading Ltd
+DA:A6:32:00:00:01 -> locally administered/randomized, vendor lookup not applicable
