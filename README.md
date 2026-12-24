@@ -17,7 +17,7 @@ Installers are **not** inside the code folders — they are on each app's
 | **002 VersionDusk** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/versiondusk-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/versiondusk-v0.1.0/VersionDusk_0.1.0_x64-setup.exe) |
 | **003 WaiverLedger** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/waiverledger-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/waiverledger-v0.1.0/WaiverLedger_0.1.0_x64-setup.exe) |
 | **004 ModelDocket** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/modeldocket-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/modeldocket-v0.1.0/ModelDocket_0.1.0_x64-setup.exe) |
-| **005 RemedyQueue** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.0/RemedyQueue_0.1.0_x64-setup.exe) |
+| **005 RemedyQueue** v0.1.1 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.1/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.1/RemedyQueue_0.1.1_x64-setup.exe) |
 
 All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 Installers are unsigned (free-only), so Windows SmartScreen / Android
@@ -32,7 +32,7 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 002 | N152 | [VersionDusk](apps/002-versiondusk/) — API Deprecation Tracker | A | Released v0.1.0, awaiting Adventurer check |
 | 003 | N132 | [WaiverLedger](apps/003-waiverledger/) — Security Exception Register | A | Released v0.1.0, awaiting Adventurer check |
 | 004 | N137 | [ModelDocket](apps/004-modeldocket/) — AI Model Inventory & Governance Register | A | Released v0.1.0, checked on PC + mobile |
-| 005 | O39 | [RemedyQueue](apps/005-remedyqueue/) — Vulnerability Remediation Tracker | A | v0.1.1 lookup fix (NVD primary + KEV mirror), installers pending release |
+| 005 | O39 | [RemedyQueue](apps/005-remedyqueue/) — Vulnerability Remediation Tracker | A | Released v0.1.1 (lookup fix), awaiting Adventurer check |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
