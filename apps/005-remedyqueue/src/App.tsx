@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { CveIntel, DEFAULT_SLA, Finding, OPEN, SlaPolicy, Status, agingBucket, daysLeft, dueDate, findingsFromCsv, findingsToCsv, isOpen, isOverdue, normalizeCve, parseEpss, parseKevCatalog, parseOsv, priority, queueOrder, samples, severityOf, todayISO } from './lib';
+import { CveIntel, DEFAULT_SLA, Finding, OPEN, SlaPolicy, Status, agingBucket, daysLeft, dueDate, findingsFromCsv, findingsToCsv, isOpen, isOverdue, normalizeCve, KEV_MIRROR_URL, kevCatalogMeta, mergeIntel, parseEpss, parseKevCatalog, parseNvd, parseOsv, priority, queueOrder, samples, severityOf, todayISO } from './lib';
 
 const KEY = 'remedyqueue-v1';
 type View = 'queue' | 'board' | 'lookup' | 'import' | 'vault';
-interface State { findings: Finding[]; sla: SlaPolicy; kevChecked: string; kevIds: string[] }
-const load = (): State => { try { const s = JSON.parse(localStorage.getItem(KEY) || ''); if (s.findings) return s; } catch {} return { findings: [], sla: DEFAULT_SLA, kevChecked: '', kevIds: [] }; };
+interface State { findings: Finding[]; sla: SlaPolicy; kevChecked: string; kevIds: string[]; kevSource: string; kevEntries: Record<string, { dueDate: string; name: string }> }
+const load = (): State => { try { const s = JSON.parse(localStorage.getItem(KEY) || ''); if (s.findings) return { kevSource: '', kevEntries: {}, ...s }; } catch {} return { findings: [], sla: DEFAULT_SLA, kevChecked: '', kevIds: [], kevSource: '', kevEntries: {} }; };
 const blank = (): Finding => ({ id: 'f' + Math.random().toString(36).slice(2, 9), cve: '', title: '', asset: '', cvss: null, epss: null, kev: false, kevDue: '', exposure: 'internal', importance: 'normal', owner: '', status: 'new', discovered: todayISO(), dueOverride: '', fix: '', evidence: '', source: 'Manual', history: [{ at: todayISO(), what: 'Created' }] });
 const download = (name: string, text: string, type = 'text/plain') => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); };
 
@@ -108,12 +108,12 @@ export default function App() {
       </>}
 
       {view === 'board' && <Board findings={findings} sla={sla} today={today} card={card} />}
-      {view === 'lookup' && <Lookup kevIds={st.kevIds} kevChecked={st.kevChecked}
-        onKev={(ids, when) => set({ kevIds: ids, kevChecked: when })}
+      {view === 'lookup' && <Lookup kevIds={st.kevIds} kevChecked={st.kevChecked} kevSource={st.kevSource} kevEntries={st.kevEntries}
+        onKev={(ids, when, source, entries) => set({ kevIds: ids, kevChecked: when, kevSource: source, kevEntries: entries })}
         onAdd={(f) => { setEdit(f); }} />}
       {view === 'import' && <Import findings={findings} onImport={rows => { set({ findings: [...rows, ...findings] }); setView('queue'); }} />}
       {view === 'vault' && <Vault st={st} set={set} setMsg={setMsg} />}
-      <p className="mut small" style={{ textAlign: 'center' }}>RemedyQueue v0.1.0 · App #005 of the SaaS 200 campaign · local-first, no login · priority score is a heuristic, not a risk verdict</p>
+      <p className="mut small" style={{ textAlign: 'center' }}>RemedyQueue v0.1.1 · App #005 of the SaaS 200 campaign · local-first, no login · priority score is a heuristic, not a risk verdict</p>
     </main>
     <div className="bottomnav">{(['queue', 'board', 'lookup', 'import', 'vault'] as View[]).map(v =>
       <button key={v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{v}</button>)}
@@ -144,67 +144,103 @@ function Board({ findings, sla, today, card }: { findings: Finding[]; sla: SlaPo
   </>;
 }
 
-function Lookup({ kevIds, kevChecked, onKev, onAdd }: { kevIds: string[]; kevChecked: string; onKev: (ids: string[], when: string) => void; onAdd: (f: Finding) => void }) {
-  const [input, setInput] = useState('CVE-2021-44228');
+function Lookup({ kevIds, kevChecked, kevSource, kevEntries, onKev, onAdd }: { kevIds: string[]; kevChecked: string; kevSource: string; kevEntries: Record<string, { dueDate: string; name: string }>; onKev: (ids: string[], when: string, source: string, entries: Record<string, { dueDate: string; name: string }>) => void; onAdd: (f: Finding) => void }) {
+  const [input, setInput] = useState('CVE-2026-138442');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [intel, setIntel] = useState<CveIntel | null>(null);
-  const run = async () => {
+  const CACHE = 'remedyqueue-intel-cache-v1';
+  const fetchKev = async (force = false) => {
+    if (!force && kevIds.length && kevChecked >= todayISO()) return { ids: kevIds, entries: kevEntries, when: kevChecked, source: kevSource };
+    const r = await fetch(KEV_MIRROR_URL);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const json = await r.json();
+    const m = parseKevCatalog(json); const meta = kevCatalogMeta(json);
+    const entries: Record<string, { dueDate: string; name: string }> = {};
+    m.forEach((v, k) => { entries[k] = { dueDate: v.dueDate, name: v.name }; });
+    const when = meta.dateReleased || todayISO();
+    const source = `CISA KEV via cisagov GitHub mirror (catalog ${meta.catalogVersion || when})`;
+    onKev([...m.keys()], when, source, entries);
+    return { ids: [...m.keys()], entries, when, source };
+  };
+  const run = async (force = false) => {
     const cve = normalizeCve(input);
-    if (!cve) { setErr('Enter a CVE ID like CVE-2021-44228.'); return; }
+    if (!cve) { setErr('Enter a CVE ID like CVE-2026-138442.'); return; }
+    if (!force) {
+      try {
+        const cache = JSON.parse(localStorage.getItem(CACHE) || '{}');
+        const hit = cache[cve];
+        if (hit && Date.now() - hit.at < 86400000) { setIntel(hit.intel); setErr(`Cached result from ${new Date(hit.at).toLocaleString()} (under 24h old). Use Re-check live for fresh data.`); return; }
+      } catch {}
+    }
     setBusy(true); setErr(''); setIntel(null);
-    const out: CveIntel = { cve, title: '', summary: '', cvss: null, vector: '', published: '', epss: null, epssPercentile: null, kev: null, kevDue: '', kevName: '' };
     const notes: string[] = [];
+    let nvd: Partial<CveIntel> | null = null, osv: Partial<CveIntel> | null = null;
     try {
-      const r = await fetch(`https://api.osv.dev/v1/vulns/${cve}`);
-      if (r.status === 404) notes.push('OSV.dev has no record for this CVE.');
-      else if (!r.ok) notes.push(`OSV.dev returned HTTP ${r.status}.`);
-      else Object.assign(out, parseOsv(await r.json(), cve));
-    } catch { notes.push('OSV.dev unreachable (offline?).'); }
+      const r = await fetch(`https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${cve}`);
+      if (r.status === 403 || r.status === 429) notes.push('NVD rate limit hit (no API key: 5 requests / 30s). Wait ~30 seconds and re-check.');
+      else if (!r.ok) notes.push(`NVD returned HTTP ${r.status}.`);
+      else { nvd = parseNvd(await r.json(), cve); if (!nvd) notes.push('NVD has no record for this CVE yet (may be very new or reserved).'); }
+    } catch { notes.push('NVD unreachable (offline?).'); }
+    if (!nvd || nvd.cvss == null || !nvd.summary) {
+      try {
+        const r = await fetch(`https://api.osv.dev/v1/vulns/${cve}`);
+        if (r.ok) osv = parseOsv(await r.json(), cve);
+        else if (r.status !== 404) notes.push(`OSV.dev returned HTTP ${r.status}.`);
+      } catch { notes.push('OSV.dev unreachable.'); }
+    }
+    const out = mergeIntel(cve, nvd, osv);
     try {
       const r = await fetch(`https://api.first.org/data/v1/epss?cve=${cve}`);
-      if (r.ok) { const e = parseEpss(await r.json(), cve); out.epss = e.epss; out.epssPercentile = e.percentile; }
+      if (r.ok) { const e = parseEpss(await r.json(), cve); out.epss = e.epss; out.epssPercentile = e.percentile; if (e.epss != null) out.sources.push('FIRST EPSS'); }
     } catch { notes.push('EPSS unreachable.'); }
-    // KEV: CISA feed sends no CORS header, so browser fetch may be blocked.
-    let ids = kevIds;
-    if (!ids.length) {
-      try {
-        const r = await fetch('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json');
-        if (r.ok) { const m = parseKevCatalog(await r.json()); ids = [...m.keys()]; onKev(ids, todayISO()); (window as any).__kev = m; }
-      } catch { /* blocked - honest note below */ }
+    try {
+      const kev = await fetchKev();
+      out.kev = kev.ids.includes(cve);
+      if (out.kev) { out.kevDue = kev.entries[cve]?.dueDate ?? ''; out.kevName = kev.entries[cve]?.name ?? ''; }
+      out.sources.push(kev.source);
+    } catch {
+      if (kevIds.length) { out.kev = kevIds.includes(cve); out.kevDue = kevEntries[cve]?.dueDate ?? ''; out.kevName = kevEntries[cve]?.name ?? ''; notes.push(`KEV mirror unreachable; using cached catalog (${kevChecked}).`); }
+      else notes.push('CISA KEV catalog could not be fetched. Import the KEV JSON below to check locally - KEV status shown as unknown, never guessed.');
     }
-    if (ids.length) { out.kev = ids.includes(cve); }
-    else notes.push('CISA KEV catalog could not be fetched in-app (CISA sends no CORS header). Import the KEV JSON below to check locally - KEV status shown as unknown, never guessed.');
+    try { const cache = JSON.parse(localStorage.getItem(CACHE) || '{}'); cache[cve] = { at: Date.now(), intel: out }; localStorage.setItem(CACHE, JSON.stringify(cache)); } catch {}
     setIntel(out); setErr(notes.join(' ')); setBusy(false);
   };
   const importKev = async (file: File) => {
     try {
-      const m = parseKevCatalog(JSON.parse(await file.text()));
+      const json = JSON.parse(await file.text());
+      const m = parseKevCatalog(json);
       if (!m.size) { setErr('That file has no KEV vulnerabilities list.'); return; }
-      onKev([...m.keys()], todayISO());
+      const entries: Record<string, { dueDate: string; name: string }> = {};
+      m.forEach((v, k) => { entries[k] = { dueDate: v.dueDate, name: v.name }; });
+      onKev([...m.keys()], kevCatalogMeta(json).dateReleased || todayISO(), 'CISA KEV (manual import)', entries);
       setErr(`KEV catalog imported: ${m.size} known-exploited CVEs. Re-run lookup to apply.`);
     } catch { setErr('Could not parse that KEV JSON file.'); }
   };
   return <div className="panel"><h2>Live CVE lookup</h2>
-    <p className="mut small">Real public data, no key: OSV.dev (summary + CVSS vector), FIRST EPSS (exploit probability), CISA KEV (known exploited). Nothing is invented - unknown stays unknown.</p>
-    <div className="row"><input style={{ maxWidth: 320 }} value={input} onChange={e => setInput(e.target.value)} placeholder="CVE-2021-44228" />
-      <button className="btn" disabled={busy} onClick={run}>{busy ? 'Checking...' : 'Look up'}</button></div>
+    <p className="mut small">Real public data, no key: NVD (summary + CVSS, all CVEs) first, OSV.dev fills gaps for open-source packages, FIRST EPSS (exploit probability), CISA KEV via cisagov GitHub mirror (known exploited). Nothing is invented - unknown stays unknown.</p>
+    <div className="row"><input style={{ maxWidth: 320 }} value={input} onChange={e => setInput(e.target.value)} placeholder="CVE-2026-138442" />
+      <button className="btn" disabled={busy} onClick={() => run()}>{busy ? 'Checking...' : 'Look up'}</button>
+      <button className="btn ghost" disabled={busy} onClick={() => run(true)}>Re-check live</button></div>
     {err && <p className="small" style={{ color: 'var(--amb)' }}>{err}</p>}
     {intel && <div style={{ marginTop: 14 }}>
       <h3 style={{ margin: '0 0 4px' }}>{intel.cve} {intel.kev && <span className="tag kev">KEV exploited</span>} {intel.kev === false && <span className="tag ok">Not in KEV</span>} {intel.kev === null && <span className="tag due">KEV unknown</span>}</h3>
-      <p><b>{intel.title || 'No summary in OSV'}</b></p>
+      <p><b>{intel.kevName || intel.title || 'No summary found in NVD/OSV'}</b></p>
       <p className="mut small">{intel.summary}</p>
       <table><tbody>
-        <tr><th>CVSS</th><td>{intel.cvss ?? 'unknown'} {intel.vector && <span className="mut small">({intel.vector})</span>}</td></tr>
+        <tr><th>CVSS</th><td>{intel.cvss ?? 'unknown'} {intel.cvssSeverity && <b>{intel.cvssSeverity}</b>} {intel.vector && <span className="mut small">({intel.vector})</span>}</td></tr>
         <tr><th>EPSS</th><td>{intel.epss != null ? `${(intel.epss * 100).toFixed(2)}% probability of exploitation in next 30 days (percentile ${intel.epssPercentile != null ? (intel.epssPercentile * 100).toFixed(1) : '?'})` : 'unknown'}</td></tr>
+        <tr><th>KEV due</th><td>{intel.kev ? (intel.kevDue || 'listed, no due date in catalog') : intel.kev === false ? 'not listed' : 'unknown'}</td></tr>
         <tr><th>Published</th><td>{intel.published || 'unknown'}</td></tr>
-        <tr><th>Intel source</th><td className="small">OSV.dev + FIRST EPSS{kevChecked ? ` + CISA KEV catalog (${kevChecked})` : ''} · checked {todayISO()}</td></tr>
+        {intel.references.length > 0 && <tr><th>References</th><td className="small">{intel.references.slice(0, 3).map(u => <div key={u}><a href={u} target="_blank" rel="noreferrer">{u}</a></div>)}</td></tr>}
+        <tr><th>Intel source</th><td className="small">{intel.sources.join(' + ') || 'none'} · checked {todayISO()}</td></tr>
       </tbody></table>
-      <p style={{ marginTop: 14 }}><button className="btn" onClick={() => onAdd({ ...blank(), cve: intel.cve, title: intel.title || intel.cve, cvss: intel.cvss, epss: intel.epss, kev: !!intel.kev, kevDue: intel.kevDue, source: `Live lookup OSV/EPSS ${todayISO()}`, evidence: intel.summary })}>Add to queue</button></p>
+      <p style={{ marginTop: 14 }}><button className="btn" onClick={() => onAdd({ ...blank(), cve: intel.cve, title: intel.kevName || intel.title || intel.cve, cvss: intel.cvss, epss: intel.epss, kev: !!intel.kev, kevDue: intel.kevDue, source: `Live lookup ${intel.sources.join('/')} ${todayISO()}`, evidence: intel.summary })}>Add to queue</button></p>
     </div>}
-    <label>Import CISA KEV catalog JSON (if in-app fetch is blocked)</label>
+    <label>CISA KEV catalog</label>
+    <p className="mut small">{kevIds.length ? `${kevSource || 'CISA KEV'} · ${kevIds.length} CVEs · catalog date ${kevChecked}` : 'Not fetched yet - first lookup downloads it (~2 MB) and caches on-device.'} <button className="btn ghost" onClick={async () => { try { const k = await fetchKev(true); setErr(`KEV catalog refreshed: ${k.ids.length} CVEs, catalog date ${k.when}.`); } catch { setErr('KEV mirror unreachable (offline?). Cached/imported catalog still usable.'); } }}>Refresh KEV catalog</button></p>
+    <label>Or import CISA KEV catalog JSON manually (fallback)</label>
     <input type="file" accept=".json" onChange={e => e.target.files?.[0] && importKev(e.target.files[0])} />
-    <p className="mut small">Download it from cisa.gov known-exploited-vulnerabilities catalog. Stored on-device only ({kevIds.length} CVEs{kevChecked ? `, ${kevChecked}` : ''}).</p>
   </div>;
 }
 
@@ -253,7 +289,7 @@ function Vault({ st, set, setMsg }: { st: State; set: (p: Partial<State>) => voi
         <button className="btn plain" onClick={() => set({ findings: findings.filter(f => !f.sample) })}>Clear samples</button>
         <button className="btn plain" onClick={() => { if (confirm('Delete ALL findings on this device?')) set({ findings: [] }); }}>Clear everything</button>
       </div>
-      <p className="mut small">Privacy: CVE lookups send only the CVE ID to OSV.dev / FIRST / CISA. Asset names, owners and notes never leave the device.</p>
+      <p className="mut small">Privacy: CVE lookups send only the CVE ID to NVD / OSV.dev / FIRST, and fetch the CISA KEV catalog via the cisagov GitHub mirror. Asset names, owners and notes never leave the device.</p>
     </div>
   </>;
 }

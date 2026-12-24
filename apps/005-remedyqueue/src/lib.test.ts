@@ -63,3 +63,29 @@ describe('CSV', () => {
   });
   it('samples labelled', () => { expect(samples('2026-12-24').every(s => s.sample)).toBe(true); });
 });
+
+import { mergeIntel, parseNvd } from './lib';
+describe('NVD parsing + chain', () => {
+  const nvd138442 = { totalResults: 1, vulnerabilities: [{ cve: { id: 'CVE-2026-138442', published: '2026-12-17T20:18:10.357', descriptions: [{ lang: 'en', value: 'ServiceNow has remediated a sandbox escape security issue in the ServiceNow AI Platform. Unauthenticated RCE.' }], metrics: { cvssMetricV40: [{ source: 'psirt@servicenow.com', type: 'Secondary', cvssData: { version: '4.0', vectorString: 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N', baseScore: 9.3, baseSeverity: 'CRITICAL' } }] }, references: [{ url: 'https://support.servicenow.com/kb?id=kb_article_view' }] } }] };
+  it('parses real NVD shape incl CVSS v4 secondary', () => {
+    const r = parseNvd(nvd138442, 'CVE-2026-138442')!;
+    expect(r.cvss).toBe(9.3); expect(r.cvssSeverity).toBe('CRITICAL');
+    expect(r.published).toBe('2026-12-17'); expect(r.summary).toContain('sandbox escape');
+    expect(r.references?.length).toBe(1);
+  });
+  it('prefers Primary v3.1 over Secondary', () => {
+    const j = { vulnerabilities: [{ cve: { id: 'CVE-2021-44228', published: '2021-12-10T10:15:09.143', descriptions: [{ lang: 'en', value: 'Apache Log4j2 RCE.' }], metrics: { cvssMetricV31: [{ type: 'Secondary', cvssData: { baseScore: 9.0, baseSeverity: 'CRITICAL', vectorString: 'x' } }, { type: 'Primary', cvssData: { baseScore: 10.0, baseSeverity: 'CRITICAL', vectorString: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H' } }] }, references: [] } }] };
+    expect(parseNvd(j, 'CVE-2021-44228')!.cvss).toBe(10);
+  });
+  it('returns null when NVD has no record', () => {
+    expect(parseNvd({ totalResults: 0, vulnerabilities: [] }, 'CVE-9999-00000')).toBeNull();
+  });
+  it('merge: NVD wins, OSV fills gaps only', () => {
+    const merged = mergeIntel('CVE-2026-138442', parseNvd(nvd138442, 'CVE-2026-138442'),
+      { title: 'OSV title', summary: 'osv summary', cvss: 5, published: '2020-01-01' });
+    expect(merged.cvss).toBe(9.3); expect(merged.summary).toContain('sandbox');
+    expect(merged.sources).toEqual(['NVD']);
+    const fallback = mergeIntel('CVE-2024-3094', null, { title: 'Xz malicious', cvss: 10, published: '2024-03-29' });
+    expect(fallback.cvss).toBe(10); expect(fallback.sources).toEqual(['OSV.dev']);
+  });
+});

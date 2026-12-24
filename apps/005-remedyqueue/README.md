@@ -10,9 +10,9 @@ RemedyQueue shows exactly why.
 
 ## ⬇ Download
 
-- Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.0/app-debug.apk)
-- Windows: [RemedyQueue_0.1.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.0/RemedyQueue_0.1.0_x64-setup.exe) · [MSI](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.0/RemedyQueue_0.1.0_x64_en-US.msi)
-- Release page: https://github.com/Adventureronline/SaaS-Apps/releases/tag/remedyqueue-v0.1.0
+- Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.1/app-debug.apk)
+- Windows: [RemedyQueue_0.1.1_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.1/RemedyQueue_0.1.1_x64-setup.exe) · [MSI](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.1/RemedyQueue_0.1.1_x64_en-US.msi)
+- Release page: https://github.com/Adventureronline/SaaS-Apps/releases/tag/remedyqueue-v0.1.1
 
 Unsigned installers (free-only): Windows SmartScreen *More info → Run anyway*,
 Android *Install anyway*.
@@ -24,11 +24,16 @@ Android *Install anyway*.
   asset importance (15). Bands P1 (75+) / P2 / P3 / P4; KEV is always P1,
   internet-facing critical is at least P2. Every card shows the breakdown and
   "why urgent". Missing CVSS/EPSS is shown as unknown, never scored as zero risk.
-- **Live CVE lookup (real input, no key)** — paste a CVE ID: OSV.dev summary +
-  CVSS vector (base score computed in-app), FIRST EPSS probability/percentile,
-  CISA KEV status. Proof: `docs/live-cve-proof.txt`
-  (`node scripts/cve-proof.mjs`) — e.g. CVE-2021-44228 CVSS 10.0, EPSS 99.999%,
-  KEV-listed; CVE-2024-3094 EPSS 90.9%, not in KEV.
+- **Live CVE lookup (real input, no key)** — paste a CVE ID: NVD summary + CVSS
+  (all CVEs; v3.1/v4/v3.0, Primary preferred) first, OSV.dev fills gaps for
+  open-source packages, FIRST EPSS probability/percentile, CISA KEV status via
+  the cisagov GitHub mirror (catalog date shown, cached on-device, manual JSON
+  import fallback). Results cached 24h; NVD no-key rate limit (5/30s) surfaced
+  honestly. Proof: `docs/live-cve-proof.txt` (`node scripts/cve-proof.mjs`) —
+  CVE-2026-138442 CVSS 10.0 CRITICAL + KEV due 2026-12-25, CVE-2026-146868
+  9.9 + KEV, CVE-2026-152070/-152079 8.8 + KEV, CVE-2021-44228 10.0, EPSS
+  99.999%, KEV-listed. (v0.1.1 fix: v0.1.0 used OSV only, which has no record
+  for non-open-source CVEs.)
 - **SLA clock** — due dates from discovery: Critical 7d, High 14d, Medium 30d,
   Low 90d, KEV target 3d (configurable; recommended defaults, not compliance).
   Overdue flags, aging buckets, SLA compliance %, owner workload, kanban board.

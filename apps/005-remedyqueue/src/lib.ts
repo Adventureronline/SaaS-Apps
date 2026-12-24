@@ -87,7 +87,40 @@ export function cvssFromVector(vector: string): number | null {
   const raw = scope ? Math.min(1.08 * (impact + exploit), 10) : Math.min(impact + exploit, 10);
   return Math.ceil(raw * 10) / 10;
 }
-export interface CveIntel { cve: string; title: string; summary: string; cvss: number | null; vector: string; published: string; epss: number | null; epssPercentile: number | null; kev: boolean | null; kevDue: string; kevName: string }
+export interface CveIntel { cve: string; title: string; summary: string; cvss: number | null; vector: string; cvssSeverity: string; published: string; references: string[]; sources: string[]; epss: number | null; epssPercentile: number | null; kev: boolean | null; kevDue: string; kevName: string }
+export const emptyIntel = (cve: string): CveIntel => ({ cve, title: '', summary: '', cvss: null, vector: '', cvssSeverity: '', published: '', references: [], sources: [], epss: null, epssPercentile: null, kev: null, kevDue: '', kevName: '' });
+export function parseNvd(json: any, cve: string): Partial<CveIntel> | null {
+  const c = (json?.vulnerabilities ?? []).find((v: any) => v?.cve?.id === cve)?.cve ?? json?.vulnerabilities?.[0]?.cve;
+  if (!c) return null;
+  const desc = (c.descriptions ?? []).find((d: any) => d.lang === 'en')?.value ?? '';
+  const metrics = c.metrics ?? {};
+  const order: [string, string][] = [['cvssMetricV31', 'Primary'], ['cvssMetricV40', 'Primary'], ['cvssMetricV31', 'Secondary'], ['cvssMetricV40', 'Secondary'], ['cvssMetricV30', 'Primary'], ['cvssMetricV30', 'Secondary'], ['cvssMetricV2', 'Primary'], ['cvssMetricV2', 'Secondary']];
+  let chosen: any = null;
+  for (const [key, type] of order) { chosen = (metrics[key] ?? []).find((m: any) => m.type === type); if (chosen) break; }
+  if (!chosen) for (const key of Object.keys(metrics)) { if (metrics[key]?.[0]?.cvssData) { chosen = metrics[key][0]; break; } }
+  const data = chosen?.cvssData ?? {};
+  const title = desc.split(/(?<=[.!?])\s/)[0]?.slice(0, 140) ?? '';
+  return { cve, title, summary: desc.slice(0, 900), cvss: typeof data.baseScore === 'number' ? data.baseScore : null,
+    vector: data.vectorString ?? '', cvssSeverity: data.baseSeverity ?? '',
+    published: String(c.published ?? '').slice(0, 10),
+    references: (c.references ?? []).map((r: any) => r.url).filter(Boolean).slice(0, 8), sources: ['NVD'] };
+}
+// Chain merge: NVD primary; OSV only fills gaps. Never overwrites real NVD data.
+export function mergeIntel(cve: string, nvd: Partial<CveIntel> | null, osv: Partial<CveIntel> | null): CveIntel {
+  const out = emptyIntel(cve);
+  const fill = (p: Partial<CveIntel> | null, source: string) => {
+    if (!p) return;
+    let used = false;
+    if (!out.title && p.title) { out.title = p.title; used = true; }
+    if (!out.summary && p.summary) { out.summary = p.summary; used = true; }
+    if (out.cvss == null && p.cvss != null) { out.cvss = p.cvss; out.vector = p.vector ?? out.vector; out.cvssSeverity = p.cvssSeverity ?? out.cvssSeverity; used = true; }
+    if (!out.published && p.published) { out.published = p.published; used = true; }
+    if (!out.references.length && p.references?.length) { out.references = p.references; used = true; }
+    if (used && !out.sources.includes(source)) out.sources.push(source);
+  };
+  fill(nvd, 'NVD'); fill(osv, 'OSV.dev');
+  return out;
+}
 export function parseOsv(json: any, cve: string): Partial<CveIntel> {
   const sev = (json?.severity ?? []).find((s: any) => String(s.type).startsWith('CVSS'));
   const vector = sev?.score ?? '';
@@ -103,6 +136,8 @@ export function parseKevCatalog(json: any): Map<string, { dueDate: string; name:
   for (const v of json?.vulnerabilities ?? []) if (v.cveID) map.set(v.cveID, { dueDate: v.dueDate ?? '', name: v.vulnerabilityName ?? '', dateAdded: v.dateAdded ?? '' });
   return map;
 }
+export const kevCatalogMeta = (json: any) => ({ dateReleased: String(json?.dateReleased ?? '').slice(0, 10), catalogVersion: String(json?.catalogVersion ?? ''), count: Number(json?.count ?? json?.vulnerabilities?.length ?? 0) });
+export const KEV_MIRROR_URL = 'https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json';
 export const normalizeCve = (s: string) => {
   const m = s.trim().toUpperCase().match(/CVE-\d{4}-\d{4,}/);
   return m ? m[0] : '';
