@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#f6f0e2"/>
+  <rect x="86" y="66" width="340" height="380" rx="18" fill="#fffaf0" stroke="#a97c2f" stroke-width="10"/>
+  <line x1="126" y1="150" x2="386" y2="150" stroke="#d8c9a8" stroke-width="8"/>
+  <line x1="126" y1="210" x2="330" y2="210" stroke="#d8c9a8" stroke-width="8"/>
+  <line x1="126" y1="270" x2="356" y2="270" stroke="#d8c9a8" stroke-width="8"/>
+  <circle cx="330" cy="352" r="74" fill="#6d1f2c" stroke="#a97c2f" stroke-width="8"/>
+  <text x="330" y="378" font-family="Georgia,serif" font-size="64" font-weight="bold" fill="#f6e7c1" text-anchor="middle">MD</text>
+  <text x="150" y="128" font-family="Georgia,serif" font-size="54" font-weight="bold" fill="#6d1f2c">№ 004</text>
+</svg>

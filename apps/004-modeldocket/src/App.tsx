@@ -1,0 +1,451 @@
+import { useEffect, useMemo, useState } from 'react';
+import { blankEntry, daysUntil, entryFromRow, hfApiUrl, hfUrl, isValidHfId, licenceClass,
+  lintModel, nextId, parseCsv, parseHfModel, parseIdList, reviewAgenda, reviewText,
+  riskTier, samples, toCsv, todayISO, type ApprovalStatus, type HfMeta, type ModelEntry } from './lib';
+
+const LS_ITEMS = 'modeldocket.items.v1';
+const LS_SETTINGS = 'modeldocket.settings.v1';
+type Tab = 'cabinet' | 'review' | 'lookup' | 'import' | 'vault';
+
+function loadItems(): ModelEntry[] {
+  try {
+    const raw = localStorage.getItem(LS_ITEMS);
+    if (raw) return JSON.parse(raw);
+  } catch { /* ignore */ }
+  if (new URLSearchParams(location.search).has('demo')) return samples();
+  return [];
+}
+const fmtNum = (n: number | null) => n === null ? '—' : n.toLocaleString('en-US');
+const download = (name: string, text: string, type = 'text/plain') => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+async function fetchHf(id: string): Promise<HfMeta> {
+  const res = await fetch(hfApiUrl(id));
+  if (res.status === 404 || res.status === 401)
+    throw new Error(`"${id}" not found or gated/private on Hugging Face (HTTP ${res.status}). Check the exact model ID — nothing was invented.`);
+  if (!res.ok) throw new Error(`Hugging Face lookup failed (HTTP ${res.status}).`);
+  const meta = parseHfModel(await res.json());
+  if (!meta) throw new Error('Unexpected response from Hugging Face.');
+  return meta;
+}
+const entryFromHf = (meta: HfMeta): ModelEntry => ({
+  ...blankEntry(), name: meta.hfId.split('/').pop() || meta.hfId, provider: meta.provider,
+  hfId: meta.hfId, licence: meta.licence, sourceUrl: hfUrl(meta.hfId),
+  lastModified: meta.lastModified, downloads: meta.downloads, likes: meta.likes,
+  pipelineTag: meta.pipelineTag,
+  purpose: meta.pipelineTag ? `Task: ${meta.pipelineTag}` : '',
+  history: [{ at: new Date().toISOString(), actor: 'lookup', action: `Pre-filled from live Hugging Face metadata${meta.gated ? ' (gated model)' : ''}` }],
+});
+
+export default function App() {
+  const [items, setItems] = useState<ModelEntry[]>(loadItems);
+  const [tab, setTab] = useState<Tab>('cabinet');
+  const [editing, setEditing] = useState<ModelEntry | null>(null);
+  const [dossier, setDossier] = useState<ModelEntry | null>(null);
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | ApprovalStatus>('all');
+  const [sort, setSort] = useState<'review' | 'tier' | 'name'>('review');
+  const [actor, setActor] = useState(() => { try { return JSON.parse(localStorage.getItem(LS_SETTINGS) ?? '{}').actor ?? ''; } catch { return ''; } });
+  const [notify, setNotify] = useState(() => { try { return JSON.parse(localStorage.getItem(LS_SETTINGS) ?? '{}').notify ?? false; } catch { return false; } });
+  const [toast, setToast] = useState('');
+  const [stamp, setStamp] = useState('');
+
+  useEffect(() => { localStorage.setItem(LS_ITEMS, JSON.stringify(items)); }, [items]);
+  useEffect(() => { localStorage.setItem(LS_SETTINGS, JSON.stringify({ actor, notify })); }, [actor, notify]);
+  useEffect(() => { if (notify) void scheduleAlerts(items); }, [notify, items]);
+
+  const agenda = useMemo(() => reviewAgenda(items), [items]);
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return items.filter(m => (statusFilter === 'all' || m.approvalStatus === statusFilter) &&
+      (!q || [m.id, m.name, m.provider, m.owner, m.hfId, m.purpose].join(' ').toLowerCase().includes(q)))
+      .sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name)
+        : sort === 'tier' ? 'critical high moderate low'.indexOf(riskTier(a)) - 'critical high moderate low'.indexOf(riskTier(b))
+        : (a.reviewDate || '9999').localeCompare(b.reviewDate || '9999'));
+  }, [items, query, statusFilter, sort]);
+
+  const save = (e: ModelEntry) => {
+    const now = new Date().toISOString();
+    setItems(prev => {
+      if (e.id && prev.some(x => x.id === e.id))
+        return prev.map(x => x.id === e.id ? { ...e, updatedAt: now,
+          history: [...x.history, { at: now, actor: actor || 'you', action: 'Edited' }] } : x);
+      const withId = { ...e, id: e.id || nextId(prev), updatedAt: now,
+        history: e.history.length ? e.history : [{ at: now, actor: actor || 'you', action: 'Registered' }] };
+      return [...prev, withId];
+    });
+    setEditing(null); setToast(`Catalogued ${e.name}`);
+  };
+  const act = (m: ModelEntry, action: string, patch: Partial<ModelEntry>) => {
+    const now = new Date().toISOString();
+    setItems(prev => prev.map(x => x.id === m.id ? { ...x, ...patch, updatedAt: now,
+      history: [...x.history, { at: now, actor: actor || 'you', action }] } : x));
+    if (action.startsWith('Approved')) { setStamp(m.id); setTimeout(() => setStamp(''), 1600); }
+    setToast(`${action}: ${m.name}`);
+  };
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand"><div className="seal-logo">MD</div>
+          <div><h1>ModelDocket</h1><p>AI model inventory · every model, catalogued &amp; governed</p></div>
+        </div>
+        <nav className="tabs">
+          {(['cabinet', 'review', 'lookup', 'import', 'vault'] as Tab[]).map(t =>
+            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
+              {t === 'cabinet' ? 'Cabinet' : t === 'review' ? `Review (${agenda.length})` : t[0].toUpperCase() + t.slice(1)}
+            </button>)}
+        </nav>
+        <button className="primary" onClick={() => setEditing(blankEntry())}>+ Register model</button>
+      </header>
+
+      <div className="notice">ModelDocket answers <strong>which AI models are we using, who approved them, and which are risky or forgotten?</strong> Risk tiers are a heuristic, not a compliance score or legal advice. A clean lint means <em>no configured rules triggered</em>.</div>
+      {toast && <div className="toast" onClick={() => setToast('')}>{toast}</div>}
+
+      {tab === 'cabinet' && (
+        <main>
+          <div className="toolbar">
+            <div className="chips">
+              {(['all', 'proposed', 'approved', 'conditional', 'rejected', 'retired'] as const).map(s =>
+                <button key={s} className={`chip ${statusFilter === s ? 'on' : ''}`} onClick={() => setStatusFilter(s)}>
+                  {s === 'all' ? `All · ${items.length}` : `${s} · ${items.filter(m => m.approvalStatus === s).length}`}
+                </button>)}
+            </div>
+            <input className="search" placeholder="Search model, provider, owner…" value={query} onChange={e => setQuery(e.target.value)} />
+            <select value={sort} onChange={e => setSort(e.target.value as any)}>
+              <option value="review">Sort: review date</option><option value="tier">Sort: risk tier</option><option value="name">Sort: name</option>
+            </select>
+          </div>
+          {items.length === 0 ? (
+            <div className="empty">
+              <h2>The cabinet is empty</h2>
+              <p>Start with a live lookup — paste a Hugging Face model ID and ModelDocket pulls its real licence, downloads and last-updated date — or import a register.</p>
+              <div className="row">
+                <button className="primary" onClick={() => setTab('lookup')}>Live model lookup</button>
+                <button onClick={() => setTab('import')}>Import register</button>
+                <button onClick={() => setItems(samples())}>Load labelled samples</button>
+              </div>
+            </div>
+          ) : (
+            <div className="grid">
+              {visible.map(m => {
+                const flags = lintModel(m, items); const tier = riskTier(m);
+                return (
+                  <article key={m.id} className={`card tier-${tier}`}>
+                    <div className="card-head">
+                      <span className="cat-no">{m.id}{m.sample && <span className="sample">SAMPLE</span>}</span>
+                      <span className={`grade grade-${tier}`} title="Heuristic risk tier">{tier}</span>
+                    </div>
+                    <h3>{m.name}</h3>
+                    <p className="sub">{m.provider || 'provider unknown'}{m.version ? ` · ${m.version}` : ''}{m.pipelineTag ? ` · ${m.pipelineTag}` : ''}</p>
+                    <p className="purpose">{m.purpose || 'Purpose not recorded.'}</p>
+                    <dl>
+                      <div><dt>Owner</dt><dd>{m.owner || <em className="bad">none</em>}</dd></div>
+                      <div><dt>Data</dt><dd>{m.dataSensitivity} · {m.autonomy}</dd></div>
+                      <div><dt>Licence</dt><dd className={licenceClass(m.licence) !== 'permissive' ? 'bad' : ''}>{m.licence}</dd></div>
+                      <div><dt>Review</dt><dd>{m.reviewDate || '—'} <span className="muted">({reviewText(m)})</span></dd></div>
+                      {m.downloads !== null && <div><dt>HF downloads</dt><dd>{fmtNum(m.downloads)}</dd></div>}
+                    </dl>
+                    {flags.length > 0 && <p className="lint">⚑ {flags.length} warning{flags.length>1?'s':''} · {flags[0].message}</p>}
+                    <div className="gauge" title={`Data sensitivity: ${m.dataSensitivity}`}>
+                      <span>Sensitivity</span>
+                      {[0,1,2,3].map(i => <i key={i} className={i < ['public','internal','confidential','personal','sensitive'].indexOf(m.dataSensitivity) ? 'on' : ''} />)}
+                      <em>{m.dataSensitivity}</em>
+                    </div>
+                    <div className="row">
+                      <button onClick={() => setEditing(m)}>Open card</button>
+                      <button onClick={() => setDossier(m)}>Dossier</button>
+                      {m.approvalStatus === 'proposed' &&
+                        <button className="approve" onClick={() => act(m, 'Approved', { approvalStatus: 'approved', approver: actor || m.approver })}>Approve</button>}
+                    </div>
+                    <div className={`seal seal-${stamp === m.id ? 'approved' : m.approvalStatus} ${stamp === m.id ? 'stamp-in' : ''}`}
+                      style={{ transform: `rotate(${(m.id.split('').reduce((a,c)=>a+c.charCodeAt(0),0)%13)-6}deg)` }}>
+                      {stamp === m.id ? 'APPROVED' : m.approvalStatus.toUpperCase()}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </main>
+      )}
+
+      {tab === 'review' && (
+        <main>
+          <h2 className="page-title">Review agenda</h2>
+          <p className="muted">Governance problems, worst first. Work the list; each decision is recorded in the model's history.</p>
+          {agenda.length === 0 ? <div className="empty"><h2>No configured rules triggered</h2><p>That is not the same as “acceptable risk” — it means the lint found nothing to flag.</p></div> :
+            agenda.map(({ model: m, flags }) => (
+              <article key={m.id} className="agenda-row">
+                <div><strong>{m.id} — {m.name}</strong> <span className={`grade grade-${riskTier(m)}`}>{riskTier(m)}</span>
+                  <ul>{flags.map(f => <li key={f.rule}><span className={`sev sev-${f.severity}`}>{f.severity}</span> {f.message}</li>)}</ul>
+                </div>
+                <div className="row">
+                  <button onClick={() => setEditing(m)}>Fix</button>
+                  <button onClick={() => act(m, 'Retired', { approvalStatus: 'retired' })}>Retire</button>
+                </div>
+              </article>
+            ))}
+        </main>
+      )}
+
+      {tab === 'lookup' && <Lookup onUse={e => setEditing(e)} onBulk={entries => {
+        setItems(prev => { const out = [...prev];
+          for (const e of entries) if (!out.some(x => x.hfId && x.hfId.toLowerCase() === e.hfId.toLowerCase()))
+            out.push({ ...e, id: nextId(out) });
+          return out; });
+        setToast(`Catalogued ${entries.length} model(s) from live lookup`); setTab('cabinet');
+      }} />}
+
+      {tab === 'import' && <Import onImport={entries => {
+        setItems(prev => { const out = [...prev];
+          for (const e of entries) out.push({ ...e, id: e.id && !out.some(x => x.id === e.id) ? e.id : nextId(out) });
+          return out; });
+        setToast(`Imported ${entries.length} entr${entries.length === 1 ? 'y' : 'ies'} (approvals not verified)`); setTab('cabinet');
+      }} />}
+
+      {tab === 'vault' && (
+        <main className="vault">
+          <h2 className="page-title">Vault</h2>
+          <section><h3>Your name (recorded as actor)</h3>
+            <input value={actor} onChange={e => setActor(e.target.value)} placeholder="e.g. A. Rahman, AI Governance" /></section>
+          <section><h3>Review alerts</h3>
+            <label className="row"><input type="checkbox" checked={notify} onChange={e => setNotify(e.target.checked)} />
+              Notify 30/14/7/1 days before a review date (Android local notifications; web fallback while open)</label></section>
+          <section><h3>Export</h3><div className="row">
+            <button onClick={() => download('modeldocket-register.csv', toCsv(items), 'text/csv')}>CSV register</button>
+            <button onClick={() => download('modeldocket-backup.json', JSON.stringify(items, null, 2), 'application/json')}>JSON backup</button>
+            <button onClick={() => window.print()}>Print full inventory</button>
+          </div></section>
+          <section><h3>Restore</h3>
+            <input type="file" accept=".json" onChange={async e => {
+              const f = e.target.files?.[0]; if (!f) return;
+              try { const data = JSON.parse(await f.text());
+                if (Array.isArray(data)) { setItems(data); setToast(`Restored ${data.length} entries`); }
+              } catch { setToast('That file is not a ModelDocket JSON backup.'); }
+            }} /></section>
+          <section><h3>Samples &amp; danger zone</h3><div className="row">
+            <button onClick={() => setItems(prev => [...prev.filter(m => !m.sample), ...samples()])}>Load labelled samples</button>
+            <button onClick={() => setItems(prev => prev.filter(m => !m.sample))}>Clear samples</button>
+            <button className="danger" onClick={() => { if (confirm('Delete ALL entries on this device?')) setItems([]); }}>Delete everything</button>
+          </div></section>
+          <section><h3>Privacy</h3>
+            <p className="muted">Local-first: the register lives on this device, no login, no account. The only network call is the optional Hugging Face public-metadata lookup you trigger. It cannot see private deployments. Move data between PC and phone with JSON backup/restore.</p></section>
+          <div className="print-only"><h2>Model inventory — {todayISO()}</h2>
+            {items.map(m => <p key={m.id}>{m.id} · {m.name} · {m.provider} · {m.approvalStatus} · owner {m.owner || '—'} · licence {m.licence} · review {m.reviewDate || '—'} · tier {riskTier(m)}</p>)}
+          </div>
+        </main>
+      )}
+
+      {editing && <Editor entry={editing} onClose={() => setEditing(null)} onSave={save}
+        onDelete={id => { setItems(prev => prev.filter(m => m.id !== id)); setEditing(null); }} />}
+      {dossier && (
+        <div className="overlay" onClick={() => setDossier(null)}>
+          <div className="dossier" onClick={e => e.stopPropagation()}>
+            <div className="row spread"><h2>{dossier.id} — {dossier.name}</h2><button onClick={() => setDossier(null)}>Close</button></div>
+            <p className="muted">Model dossier · generated {todayISO()} · heuristic tier {riskTier(dossier)} · not legal/compliance advice</p>
+            <dl className="dossier-dl">
+              {[['Provider', dossier.provider], ['Version', dossier.version], ['Hugging Face ID', dossier.hfId],
+                ['Owner', dossier.owner], ['Purpose', dossier.purpose], ['Data sensitivity', dossier.dataSensitivity],
+                ['Autonomy', dossier.autonomy], ['Human oversight', dossier.humanOversight],
+                ['Approval', `${dossier.approvalStatus}${dossier.approver ? ' by ' + dossier.approver : ''}`],
+                ['Licence', dossier.licence], ['Deployment', dossier.deployment],
+                ['Review date', `${dossier.reviewDate} (${reviewText(dossier)})`],
+                ['Source', dossier.sourceUrl], ['Upstream last modified', dossier.lastModified],
+                ['Downloads / likes', `${fmtNum(dossier.downloads)} / ${fmtNum(dossier.likes)}`],
+                ['Notes', dossier.notes]].map(([k, v]) =>
+                <div key={k}><dt>{k}</dt><dd>{v || '—'}</dd></div>)}
+            </dl>
+            <h3>Lint</h3>
+            {lintModel(dossier, items).length === 0 ? <p>No configured rules triggered.</p> :
+              <ul>{lintModel(dossier, items).map(f => <li key={f.rule}>[{f.severity}] {f.message}</li>)}</ul>}
+            <h3>History</h3>
+            <ul>{dossier.history.map((h, i) => <li key={i}>{h.at.slice(0, 10)} · {h.actor} · {h.action}{h.note ? ` — ${h.note}` : ''}</li>)}</ul>
+            <button className="primary" onClick={() => window.print()}>Print dossier</button>
+          </div>
+        </div>
+      )}
+      <footer>ModelDocket v0.1.0 · App #004 of the SaaS 200 campaign · local-first, no login</footer>
+    </div>
+  );
+}
+
+function Lookup({ onUse, onBulk }: { onUse: (e: ModelEntry) => void; onBulk: (e: ModelEntry[]) => void }) {
+  const [id, setId] = useState('sentence-transformers/all-MiniLM-L6-v2');
+  const [meta, setMeta] = useState<HfMeta | null>(null);
+  const [bulk, setBulk] = useState('');
+  const [bulkResult, setBulkResult] = useState<{ ok: ModelEntry[]; errors: string[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const run = async () => {
+    setError(''); setMeta(null);
+    if (!isValidHfId(id)) { setError('That does not look like a Hugging Face model ID (expected owner/model-name).'); return; }
+    setBusy(true);
+    try { setMeta(await fetchHf(id.trim())); } catch (e: any) { setError(e.message); } finally { setBusy(false); }
+  };
+  const runBulk = async () => {
+    const ids = parseIdList(bulk); const ok: ModelEntry[] = []; const errors: string[] = [];
+    setBusy(true);
+    for (const x of ids.slice(0, 25)) {
+      try { ok.push(entryFromHf(await fetchHf(x))); } catch (e: any) { errors.push(e.message); }
+    }
+    setBusy(false); setBulkResult({ ok, errors });
+  };
+  return (
+    <main className="panel">
+      <h2 className="page-title">Live Hugging Face lookup</h2>
+      <p className="muted">Real public metadata, no key: licence, downloads, likes, last modified, task. Public data only — it cannot see private deployments, and gated/private models return an honest error.</p>
+      <div className="row">
+        <input className="grow" value={id} onChange={e => setId(e.target.value)} placeholder="owner/model-name" />
+        <button className="primary" disabled={busy} onClick={run}>{busy ? 'Looking up…' : 'Look up live'}</button>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {meta && (
+        <article className="card lookup-card">
+          <h3>{meta.hfId}</h3>
+          <dl>
+            <div><dt>Licence</dt><dd>{meta.licence}</dd></div>
+            <div><dt>Task</dt><dd>{meta.pipelineTag || '—'}</dd></div>
+            <div><dt>Downloads</dt><dd>{fmtNum(meta.downloads)}</dd></div>
+            <div><dt>Likes</dt><dd>{fmtNum(meta.likes)}</dd></div>
+            <div><dt>Last modified</dt><dd>{meta.lastModified.slice(0, 10) || '—'}</dd></div>
+            <div><dt>Gated</dt><dd>{meta.gated ? 'yes' : 'no'}</dd></div>
+          </dl>
+          <div className="row">
+            <button className="primary" onClick={() => onUse(entryFromHf(meta))}>Register this model</button>
+            <a href={hfUrl(meta.hfId)} target="_blank" rel="noreferrer">Open on Hugging Face</a>
+          </div>
+        </article>
+      )}
+      <h3>Bulk: paste a list of model IDs</h3>
+      <textarea rows={5} value={bulk} onChange={e => setBulk(e.target.value)}
+        placeholder={'org/model-a\nhttps://huggingface.co/org/model-b\ngpt2'} />
+      <div className="row"><button disabled={busy} onClick={runBulk}>Look up all (max 25)</button></div>
+      {bulkResult && (
+        <div>
+          <p>{bulkResult.ok.length} found live, {bulkResult.errors.length} failed.</p>
+          <ul>{bulkResult.ok.map(e => <li key={e.hfId}>{e.hfId} · {e.licence} · {fmtNum(e.downloads)} downloads</li>)}</ul>
+          {bulkResult.errors.map((e, i) => <p key={i} className="error">{e}</p>)}
+          {bulkResult.ok.length > 0 &&
+            <button className="primary" onClick={() => onBulk(bulkResult.ok)}>Catalogue {bulkResult.ok.length} model(s)</button>}
+        </div>
+      )}
+    </main>
+  );
+}
+
+function Import({ onImport }: { onImport: (e: ModelEntry[]) => void }) {
+  const [text, setText] = useState('');
+  const [preview, setPreview] = useState<ModelEntry[] | null>(null);
+  const [error, setError] = useState('');
+  const parse = (raw: string) => {
+    setError('');
+    try {
+      const trimmed = raw.trim();
+      if (trimmed.startsWith('[')) {
+        const data = JSON.parse(trimmed);
+        if (!Array.isArray(data)) throw new Error('JSON must be an array of entries.');
+        setPreview(data.map((d: any) => ({ ...blankEntry(), ...d, history: d.history ?? [] })));
+      } else {
+        const entries = parseCsv(raw).map(r => entryFromRow(r)).filter(Boolean) as ModelEntry[];
+        if (!entries.length) throw new Error('No rows with a name/model column found. Header row required.');
+        setPreview(entries);
+      }
+    } catch (e: any) { setError(e.message); setPreview(null); }
+  };
+  return (
+    <main className="panel">
+      <h2 className="page-title">Import register</h2>
+      <p className="muted">Paste CSV (header row: name, provider, version, hfId, owner, purpose, dataSensitivity, approvalStatus, licence, reviewDate…) or a JSON array. Dry-run preview first; imported approvals are recorded as <strong>not verified</strong>, missing fields stay missing and get flagged.</p>
+      <textarea rows={8} value={text} onChange={e => setText(e.target.value)} placeholder="name,provider,owner,licence,reviewDate&#10;Support Bot,ExampleAI,,unknown,2027-01-01" />
+      <div className="row">
+        <button onClick={() => parse(text)}>Preview import</button>
+        <input type="file" accept=".csv,.json,.txt" onChange={async e => {
+          const f = e.target.files?.[0]; if (!f) return;
+          const raw = await f.text(); setText(raw); parse(raw);
+        }} />
+      </div>
+      {error && <p className="error">{error}</p>}
+      {preview && (
+        <div>
+          <p>{preview.length} entr{preview.length === 1 ? 'y' : 'ies'} ready:</p>
+          <ul>{preview.slice(0, 20).map((e, i) => <li key={i}>{e.name} · {e.provider || '—'} · owner {e.owner || 'none'} · {e.licence}</li>)}</ul>
+          <button className="primary" onClick={() => onImport(preview)}>Import {preview.length}</button>
+        </div>
+      )}
+    </main>
+  );
+}
+
+function Editor({ entry, onClose, onSave, onDelete }:
+  { entry: ModelEntry; onClose: () => void; onSave: (e: ModelEntry) => void; onDelete: (id: string) => void }) {
+  const [e, setE] = useState<ModelEntry>(entry);
+  const set = (k: keyof ModelEntry, v: any) => setE(prev => ({ ...prev, [k]: v }));
+  const field = (label: string, k: keyof ModelEntry, props: any = {}) => (
+    <label>{label}<input value={(e as any)[k] ?? ''} onChange={ev => set(k, ev.target.value)} {...props} /></label>
+  );
+  const select = (label: string, k: keyof ModelEntry, options: string[]) => (
+    <label>{label}<select value={(e as any)[k]} onChange={ev => set(k, ev.target.value)}>
+      {options.map(o => <option key={o} value={o}>{o}</option>)}</select></label>
+  );
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="editor flip-in" onClick={ev => ev.stopPropagation()}>
+        <div className="row spread"><h2>{e.id ? `${e.id} — catalogue card` : 'New catalogue card'}</h2>
+          <span className={`grade grade-${riskTier(e)}`}>{riskTier(e)} tier</span></div>
+        <div className="form-grid">
+          {field('Model name *', 'name')}{field('Provider', 'provider')}
+          {field('Version (pin it)', 'version', { placeholder: 'e.g. v2.2.2' })}{field('Hugging Face ID', 'hfId')}
+          {field('Owner', 'owner')}{field('Purpose / use case', 'purpose')}
+          {select('Data sensitivity', 'dataSensitivity', ['public', 'internal', 'confidential', 'personal', 'sensitive'])}
+          {select('Autonomy', 'autonomy', ['assistive', 'supervised', 'autonomous'])}
+          {field('Human oversight', 'humanOversight', { placeholder: 'who checks outputs, how' })}
+          {select('Approval status', 'approvalStatus', ['proposed', 'approved', 'conditional', 'rejected', 'retired'])}
+          {field('Approver', 'approver')}{field('Licence', 'licence')}
+          {select('Deployment', 'deployment', ['api', 'self-hosted', 'embedded', 'unknown'])}
+          {field('Review date', 'reviewDate', { type: 'date' })}
+          {field('Source URL', 'sourceUrl')}
+        </div>
+        <label>Notes<textarea rows={3} value={e.notes} onChange={ev => set('notes', ev.target.value)} /></label>
+        {e.history.length > 0 && <><h3>History</h3>
+          <ul className="history">{e.history.map((h, i) => <li key={i}>{h.at.slice(0, 10)} · {h.actor} · {h.action}</li>)}</ul></>}
+        <div className="row spread">
+          <div className="row">
+            <button className="primary" disabled={!e.name.trim()} onClick={() => onSave(e)}>Save card</button>
+            <button onClick={onClose}>Cancel</button>
+          </div>
+          {e.id && <button className="danger" onClick={() => { if (confirm('Delete this entry?')) onDelete(e.id); }}>Delete</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+async function scheduleAlerts(items: ModelEntry[]) {
+  const due = items.filter(m => m.reviewDate && m.approvalStatus !== 'retired')
+    .flatMap(m => [30, 14, 7, 1].map(days => ({ m, days,
+      at: new Date(Date.parse(m.reviewDate + 'T09:00:00') - days * 86400000) })))
+    .filter(x => x.at.getTime() > Date.now());
+  try {
+    const { LocalNotifications } = await import('@capacitor/local-notifications');
+    const perm = await LocalNotifications.requestPermissions();
+    if (perm.display !== 'granted') throw new Error('no permission');
+    const pending = await LocalNotifications.getPending();
+    if (pending.notifications.length) await LocalNotifications.cancel({ notifications: pending.notifications });
+    if (due.length) await LocalNotifications.schedule({ notifications: due.map((x, i) => ({
+      id: 4000 + i, title: 'ModelDocket review due',
+      body: `${x.m.name} review in ${x.days} day(s) (${x.m.reviewDate})`,
+      schedule: { at: x.at } })) });
+  } catch {
+    // Web fallback: notify now about anything due within 7 days, while open.
+    if ('Notification' in window && Notification.permission === 'granted') {
+      for (const m of items) {
+        const d = m.reviewDate ? daysUntil(m.reviewDate) : null;
+        if (d !== null && d >= 0 && d <= 7) new Notification('ModelDocket review due', { body: `${m.name} review in ${d} day(s)` });
+      }
+    }
+  }
+}

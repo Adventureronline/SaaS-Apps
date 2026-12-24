@@ -1,0 +1,17 @@
+ModelDocket live HF proof — 2026-12-24T12:11:11.903Z
+
+sentence-transformers/all-MiniLM-L6-v2  HTTP 200  ACAO=https://localhost
+  licence=apache-2.0 downloads=137589996 likes=5970
+  pipeline=sentence-similarity library=sentence-transformers lastModified=2026-06-01T06:29:13.000Z gated=false
+
+openai-community/gpt2  HTTP 200  ACAO=https://localhost
+  licence=mit downloads=27135813 likes=3811
+  pipeline=text-generation library=transformers lastModified=2024-02-19T10:57:45.000Z gated=false
+
+facebook/bart-large-cnn  HTTP 200  ACAO=https://localhost
+  licence=mit downloads=989967 likes=1657
+  pipeline=summarization library=transformers lastModified=2024-02-13T18:02:05.000Z gated=false
+
+meta-llama/Llama-3.1-8B  HTTP 200 (gated/missing handled honestly in-app)
+
+nope/not-a-real-model-xyz  HTTP 401 (gated/missing handled honestly in-app)
