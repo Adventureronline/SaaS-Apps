@@ -34,7 +34,8 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 003 | N132 | [WaiverLedger](apps/003-waiverledger/) — Security Exception Register | A | Released v0.1.0, awaiting Adventurer check |
 | 004 | N137 | [ModelDocket](apps/004-modeldocket/) — AI Model Inventory & Governance Register | A | Released v0.1.0, checked on PC + mobile |
 | 005 | O39 | [RemedyQueue](apps/005-remedyqueue/) — Vulnerability Remediation Tracker | A | Released v0.1.1 (lookup fix), checked on PC + mobile |
-| 006 | O32 | [KitLedger](apps/006-kitledger/) — IT Asset Management | A | Released v0.1.0, awaiting Adventurer check |
+| 006 | O32 | [KitLedger](apps/006-kitledger/) — IT Asset Management | A | Released v0.1.0, checked on PC + mobile |
+| 007 | O30 | [SeatWarden](apps/007-seatwarden/) — Subscription & Software Seat Auditor | A | Built, installers pending release |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 

@@ -1,0 +1,4 @@
+USD HTTP 200 ACAO * {"amount":1.0,"base":"USD","date":"2026-12-24","rates":{"EUR":0.93502,"GBP":0.78278,"INR":92.89}}
+EUR HTTP 200 ACAO * {"amount":1.0,"base":"EUR","date":"2026-12-24","rates":{"GBP":0.83718,"INR":99.3505,"USD":1.0695}}
+GBP HTTP 200 ACAO * {"amount":1.0,"base":"GBP","date":"2026-12-24","rates":{"EUR":1.1945,"INR":118.67,"USD":1.2775}}
+INR HTTP 200 ACAO * {"amount":1.0,"base":"INR","date":"2026-12-24","rates":{"EUR":0.010065,"GBP":0.0084266,"USD":0.010765}}
