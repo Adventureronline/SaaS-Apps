@@ -20,6 +20,7 @@ Installers are **not** inside the code folders — they are on each app's
 | **005 RemedyQueue** v0.1.1 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.1/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/remedyqueue-v0.1.1/RemedyQueue_0.1.1_x64-setup.exe) |
 | **006 KitLedger** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/kitledger-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/kitledger-v0.1.0/KitLedger_0.1.0_x64-setup.exe) |
 | **007 SeatWarden** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/seatwarden-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/seatwarden-v0.1.0/SeatWarden_0.1.0_x64-setup.exe) |
+| **008 PatchLedger** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/patchledger-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/patchledger-v0.1.0/PatchLedger_0.1.0_x64-setup.exe) |
 
 All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 Installers are unsigned (free-only), so Windows SmartScreen / Android
@@ -37,7 +38,7 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 005 | O39 | [RemedyQueue](apps/005-remedyqueue/) — Vulnerability Remediation Tracker | A | Released v0.1.1 (lookup fix), checked on PC + mobile |
 | 006 | O32 | [KitLedger](apps/006-kitledger/) — IT Asset Management | A | Released v0.1.0, checked on PC + mobile |
 | 007 | O30 | [SeatWarden](apps/007-seatwarden/) — Subscription & Software Seat Auditor | A | Released v0.1.0, checked on PC + mobile |
-| 008 | N134 | [PatchLedger](apps/008-patchledger/) — Patch Compliance Dashboard | A | Built, installers pending release |
+| 008 | N134 | [PatchLedger](apps/008-patchledger/) — Patch Compliance Dashboard | A | Released v0.1.0, awaiting Adventurer check |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
