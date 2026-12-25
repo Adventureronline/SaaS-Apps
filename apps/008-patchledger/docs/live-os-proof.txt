@@ -1,0 +1,23 @@
+checked 2026-12-25T13:57:45.700Z
+windows HTTP 200 ACAO *
+  11-25h2-w latest=10.0.26200 eol=2027-10-12 support=2027-10-12 lts=false
+  11-24h2-w latest=10.0.26100 eol=2026-10-13 support=2026-10-13 lts=false
+  10-22h2 latest=10.0.19045 eol=2025-10-14 support=2025-10-14 lts=false
+macos HTTP 200 ACAO *
+  26 latest=26.7.5 eol=false support=- lts=false
+  15 latest=15.8.5 eol=false support=- lts=false
+  14 latest=14.8.10 eol=2026-09-14 support=- lts=false
+  13 latest=13.7.8 eol=2025-09-15 support=- lts=false
+ubuntu HTTP 200 ACAO *
+  26.04 latest=26.04.1 eol=2031-05-29 support=2031-05-29 lts=true
+  24.04 latest=24.04.5 eol=2029-05-31 support=2029-05-31 lts=true
+  22.04 latest=22.04.5 eol=2027-06-01 support=2024-09-30 lts=true
+  20.04 latest=20.04.6 eol=2025-05-31 support=2022-10-01 lts=true
+android HTTP 200 ACAO *
+  16 latest=- eol=false support=- lts=false
+  14 latest=- eol=false support=- lts=false
+  13 latest=- eol=2026-02-02 support=- lts=false
+ios HTTP 200 ACAO *
+  26 latest=26.7.4 eol=false support=2026-09-14 lts=false
+  18 latest=18.7.13 eol=false support=2025-09-15 lts=false
+  17 latest=17.7.7 eol=2025-05-13 support=2024-09-16 lts=false
