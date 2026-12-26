@@ -71,7 +71,7 @@ export default function App() {
       const d = JSON.parse(await f.text())
       if (!Array.isArray(d.bank) || !Array.isArray(d.qs)) throw new Error('shape')
       setBank(d.bank); setQs(d.qs); setMsg(`Restored ${d.bank.length} answers and ${d.qs.length} questions from backup.`)
-    } catch { setMsg('That file is not a valid AnswerVault backup — nothing was changed.') }
+    } catch { setMsg('That file is not a valid QuestDesk backup — nothing was changed.') }
   }
 
   const questionCard = (q: Q) => {
@@ -98,7 +98,7 @@ export default function App() {
 
   return <div className="wrap">
     <header><div className="seal" aria-hidden="true"><span>AV</span></div>
-      <div><h1>ANSWERVAULT</h1><p>Customer sends 200 security questions — answer only from the approved vault, with evidence. Never invent.</p></div>
+      <div><h1>QUESTDESK</h1><p>Customer sends 200 security questions — answer only from the approved vault, with evidence. Never invent.</p></div>
       <nav>{[['desk', 'Desk'], ['bank', 'Answer Vault'], ['review', 'Review'], ['vault', 'Backup']].map(([k, l]) =>
         <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{k === 'review' && stats.matched + stats.gaps > 0 ? ` (${stats.matched + stats.gaps})` : ''}</button>)}</nav>
     </header>
@@ -166,13 +166,13 @@ export default function App() {
     </>}
 
     {tab === 'vault' && <section className="card"><h2>Backup &amp; samples</h2><div className="row">
-      <button onClick={() => dl('answervault-backup.json', JSON.stringify({ bank, qs }, null, 2), 'application/json')}>JSON backup</button>
+      <button onClick={() => dl('questdesk-backup.json', JSON.stringify({ bank, qs }, null, 2), 'application/json')}>JSON backup</button>
       <label className="file">Restore<input type="file" accept=".json" onChange={e => { const f = e.target.files?.[0]; if (f) restore(f); e.target.value = '' }} /></label>
       <button onClick={() => { setBank(sampleBank); setQs(sampleQs); setMsg('SAMPLE vault and questionnaire loaded — dates are relative to today, including one expired and one expiring answer.') }}>Load samples</button>
       <button onClick={() => { if (confirm('Clear all questions and vault answers on this device?')) { setBank([]); setQs([]); setMsg('Cleared. The vault is empty.') } }}>Clear everything</button>
     </div>
       <p>Local-first, no login — data stays on this device. Backend companion: Python FastAPI + PostgreSQL in <code>server/</code>.</p>
     </section>}
-    <footer>AnswerVault v0.2.0 · approved answers only · gaps stay gaps</footer>
+    <footer>QuestDesk v0.2.0 · approved answers only · gaps stay gaps</footer>
   </div>
 }

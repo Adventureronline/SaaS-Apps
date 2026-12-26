@@ -1,4 +1,4 @@
-# AnswerVault server
+# QuestDesk server
 Python FastAPI + PostgreSQL (schema.sql) / SQLite fallback + Docker.
 Run: `docker compose up --build` → http://localhost:8000/docs
 Endpoints: /health /answers /questions /match /gaps /stale /stats, POST /questions/{id}/approve (matched only).

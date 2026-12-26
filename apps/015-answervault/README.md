@@ -1,6 +1,9 @@
-# AnswerVault — App #15 (O36 Security Questionnaire Automation) v0.2.0
+# QuestDesk — App #15 (O36 Security Questionnaire Automation) v0.2.0
 
-**Simple version:** a customer sends 200 security questions. AnswerVault answers only from your human-approved answer vault, with evidence links and confidence — and shows gaps as gaps, with the reason. It never invents an answer. No LLM.
+> Renamed QuestDesk (formerly AnswerLedger, briefly AnswerVault) in the v0.2 deep-fix pass. Folder, app identifier and v0.1 release history keep the old name for upgrade-in-place.
+
+
+**Simple version:** a customer sends 200 security questions. QuestDesk answers only from your human-approved answer vault, with evidence links and confidence — and shows gaps as gaps, with the reason. It never invents an answer. No LLM.
 
 Example: "Is data encrypted at rest?" matches the approved AES-256 answer (evidence + CISO approval + expiry). "Is data encrypted in transit?" matches the TLS answer — never the at-rest one. "Do you hold ISO 27001?" with no vault entry stays a gap for a human. An incident-response answer that expired 21 days ago is shown as an expired gap, not quietly reused.
 
@@ -18,10 +21,10 @@ Example: "Is data encrypted at rest?" matches the approved AES-256 answer (evide
 - JSON backup/restore (validated), printable dossier
 
 ## Download
-Re-release under the AnswerVault name is pending (v0.2.0) — download links will be added with that release. Installers are unsigned (free-only): Windows SmartScreen "More info → Run anyway", Android install-anyway.
+Re-release under the QuestDesk name is pending (v0.2.0) — download links will be added with that release. Installers are unsigned (free-only): Windows SmartScreen "More info → Run anyway", Android install-anyway.
 
 ## Stack & architecture
-React 19 + TypeScript + Vite (`src/App.tsx`, pure logic `src/lib.ts`, Vitest) · Capacitor 7 Android (`com.adventurer.answervault`) · Tauri 2 / Rust Windows (`answervault_lib`) · GitHub Actions APK + NSIS/MSI · local-first, no login.
+React 19 + TypeScript + Vite (`src/App.tsx`, pure logic `src/lib.ts`, Vitest) · Capacitor 7 Android (`com.adventurer.questdesk`) · Tauri 2 / Rust Windows (`questdesk_lib`) · GitHub Actions APK + NSIS/MSI · local-first, no login.
 Companion service `server/`: Python FastAPI (`/answers`, `/questions`, `/match`, `/gaps`, `/stale`, `/stats`, approve gate) with the same matching rules as the app + PostgreSQL `schema.sql` / SQLite fallback + Docker Compose (api + postgres:16). Run: `cd server && docker compose up --build`, docs http://localhost:8000/docs
 
 Matching audit: 28 realistic SIG/CAIQ-style questions are pinned in `src/lib.test.ts` (9 must match the right answer, 19 must stay gaps — ISO/SOC 2/SSO/pentest/background-checks etc. must not borrow a nearby answer; "Are backups encrypted?" is an ambiguous gap, not a coin flip). The Python companion mirrors the same rules with its own audit test.

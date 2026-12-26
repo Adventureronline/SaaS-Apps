@@ -1,4 +1,4 @@
-"""AnswerVault companion API: approved-answer matching only. No LLM.
+"""QuestDesk companion API: approved-answer matching only. No LLM.
 
 Expired answers are never matched; gaps stay gaps and carry a reason.
 Matching mirrors src/lib.ts: stemming/synonyms, transit-vs-rest conflict
@@ -9,8 +9,8 @@ from datetime import date
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-app = FastAPI(title="AnswerVault API", description="Approved-answer vault matching. No LLM, expired answers never matched, gaps stay gaps.")
-DB = os.environ.get("SQLITE_PATH", "/tmp/answervault.db")
+app = FastAPI(title="QuestDesk API", description="Approved-answer vault matching. No LLM, expired answers never matched, gaps stay gaps.")
+DB = os.environ.get("SQLITE_PATH", "/tmp/questdesk.db")
 STOP = set("do you your the a an is are have has how what when where which who with for and or to of in on at by we our us it this that be been can could please describe provide list state does did will would should there their they them from into about any all each per via within often used using use required require perform performed ensure maintain conduct handle receive enforce enforced support supported".split())
 SYN = {"encrypted": "encrypt", "encryption": "encrypt", "encrypting": "encrypt",
        "authentication": "auth", "authenticate": "auth", "authenticated": "auth",
@@ -117,7 +117,7 @@ def diagnose(q, bank, today):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "answervault"}
+    return {"ok": True, "service": "questdesk"}
 
 
 @app.post("/answers")

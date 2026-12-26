@@ -1,15 +1,15 @@
-# Local dev: AnswerVault API + PostgreSQL. Change password before non-local use.
+# Local dev: QuestDesk API + PostgreSQL. Change password before non-local use.
 services:
   api:
     build: .
     ports: ["8000:8000"]
     environment:
-      DATABASE_URL: postgresql://answervault:changeme@postgres:5432/answervault
+      DATABASE_URL: postgresql://questdesk:changeme@postgres:5432/questdesk
     depends_on:
       postgres: {condition: service_healthy}
   postgres:
     image: postgres:16-alpine
-    environment: {POSTGRES_USER: answervault, POSTGRES_PASSWORD: changeme, POSTGRES_DB: answervault}
+    environment: {POSTGRES_USER: questdesk, POSTGRES_PASSWORD: changeme, POSTGRES_DB: questdesk}
     volumes: [pg-data:/var/lib/postgresql/data]
-    healthcheck: {test: ["CMD-SHELL","pg_isready -U answervault"], interval: 3s, timeout: 3s, retries: 10}
+    healthcheck: {test: ["CMD-SHELL","pg_isready -U questdesk"], interval: 3s, timeout: 3s, retries: 10}
 volumes: {pg-data: {}}

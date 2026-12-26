@@ -3,7 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { normalizeDomain,isValidDomain,parseSPF,parseDMARC,danglingRisk,diffHosts,nextAssetState,daysUntil,expirySeverity,riskScore,extractHosts,parseDoH,assetsToCsv,importAssets,uid,cleanTxt,isScanned,isSampleDomain,findingsForRisk,NOT_SCANNED,isNullMx,cleanCaa,type Asset,type Finding,type Snapshot,type DomainInfo,type Severity } from "./lib";
 
-const KEY="surfacemap-v1"; const OLD_KEY="surfaceledger-v1"; // pre-rename key, migrated on load
+const KEY="perimetermap-v1"; const OLD_KEY="surfaceledger-v1"; // pre-rename key, migrated on load
 interface State{domains:DomainInfo[];assets:Asset[];snapshots:Snapshot[];findings:Finding[]}
 const empty:State={domains:[],assets:[],snapshots:[],findings:[]};
 const load=():State=>{try{return {...empty,...JSON.parse(localStorage.getItem(KEY)||localStorage.getItem(OLD_KEY)||"{}")}}catch{return empty}};
@@ -169,23 +169,23 @@ export default function App(){
       });
       const high=findings.filter(f=>f.severity==="high").length;
       setMsg(`Scan done: ${hosts.length} hosts in CT, ${findings.length} findings (${high} high)${prevSnap?`, +${diff.added.length} new / −${diff.removed.length} removed vs last snapshot`:" — first snapshot saved, next scan diffs against it"}.`);
-      if(high)notify("SurfaceMap: high findings",`${d.root}: ${high} high-severity finding(s).`);
+      if(high)notify("PerimeterMap: high findings",`${d.root}: ${high} high-severity finding(s).`);
     }catch(e:any){setMsg("Scan failed for "+d.root+": "+(e?.message||e)+" — nothing was faked and no partial results were saved; "+(d.lastScan?"previous scan data kept.":"this domain is still \u201cNot scanned yet\u201d, not \u201cmissing records\u201d."));}
     setBusy("");
   }
 
   const report=()=>{
-    const lines=[`SurfaceMap report — ${new Date().toLocaleString()}`,"Passive public sources only (CT logs, DNS-over-HTTPS, RDAP). No port scanning or probing.","",`Risk score ${risk.score}/100 (${risk.formula})`,`High ${risk.counts.high} · Medium ${risk.counts.medium} · Low ${risk.counts.low} · Info ${risk.counts.info}`,""];
+    const lines=[`PerimeterMap report — ${new Date().toLocaleString()}`,"Passive public sources only (CT logs, DNS-over-HTTPS, RDAP). No port scanning or probing.","",`Risk score ${risk.score}/100 (${risk.formula})`,`High ${risk.counts.high} · Medium ${risk.counts.medium} · Low ${risk.counts.low} · Info ${risk.counts.info}`,""];
     state.domains.forEach(d=>{if(!isScanned(d)){lines.push(`## ${d.root} owner=${d.owner||"—"} — NOT SCANNED YET (SPF/DMARC/CAA/NS/MX/expiry/assets unknown, excluded from risk)`);return}lines.push(`## ${d.root} owner=${d.owner||"—"} lastScan=${d.lastScan} expiry=${d.domainExpiry||"unknown"}${isSampleDomain(d,state.assets)?" [SAMPLE]":""}`);lines.push(`SPF: ${d.spf||"missing"} | DMARC: ${d.dmarc||"missing"} | CAA: ${d.caa.join("; ")||"none"} | NS: ${d.ns.join(", ")||"none"} | MX: ${d.mx.join(", ")||"none"}`)});
     lines.push("","## Findings");state.findings.forEach(f=>lines.push(`[${f.severity.toUpperCase()}] ${f.title} — ${f.detail}${f.suppressed?" (suppressed)":""}`));
     lines.push("","## Assets");state.assets.forEach(a=>lines.push(`${a.host} ${a.state} owner=${a.owner||"—"} first=${fmt(a.firstSeen)} last=${fmt(a.lastSeen)} cname=${a.cname||"—"}`));
-    download("surfacemap-report.txt",lines.join("\n"),"text/plain");
+    download("perimetermap-report.txt",lines.join("\n"),"text/plain");
   };
 
   return <div className="wrap">
     <header>
       <div className="logo" aria-hidden>◎</div>
-      <div className="grow"><h1>SURFACEMAP</h1><p>What does the internet see of your company — forgotten subdomains, expiring certs, weak email DNS, new assets since last check?</p></div>
+      <div className="grow"><h1>PERIMETERMAP</h1><p>What does the internet see of your company — forgotten subdomains, expiring certs, weak email DNS, new assets since last check?</p></div>
       <nav>
         {(["map","assets","findings","vault"] as const).map(t=><button key={t} className={tab===t?"on":""} onClick={()=>setTab(t)}>{t==="map"?"Map Room":t==="assets"?"Assets":t==="findings"?`Findings (${riskFindings.filter(f=>!f.suppressed).length})`:"Vault"}</button>)}
       </nav>
@@ -279,10 +279,10 @@ export default function App(){
     {tab==="vault"&&<section className="card">
       <h2>Vault — import / export / report</h2>
       <div className="row">
-        <button onClick={()=>download("surfacemap-assets.csv",assetsToCsv(state.assets),"text/csv")}>Export assets CSV</button>
+        <button onClick={()=>download("perimetermap-assets.csv",assetsToCsv(state.assets),"text/csv")}>Export assets CSV</button>
         <button onClick={report}>Printable report (.txt)</button>
         <button onClick={()=>window.print()}>Print this view</button>
-        <button onClick={()=>download("surfacemap-backup.json",JSON.stringify(state,null,2),"application/json")}>JSON backup</button>
+        <button onClick={()=>download("perimetermap-backup.json",JSON.stringify(state,null,2),"application/json")}>JSON backup</button>
         <label className="filebtn">Restore JSON<input type="file" accept=".json" hidden onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{setState({...empty,...JSON.parse(await f.text())});setMsg("Backup restored.")}catch{setMsg("That JSON did not parse.")}}}/></label>
       </div>
       <h3>Import assets CSV</h3>
@@ -294,8 +294,8 @@ export default function App(){
       {!state.snapshots.length&&<p className="empty">No snapshots yet — a snapshot is saved after each completed scan, and the next scan diffs against it.</p>}
       {state.snapshots.slice(-10).reverse().map((s,i)=><p className="meta" key={i}>{s.domain} · {new Date(s.at).toLocaleString()} · {s.hosts.length} hosts</p>)}
       <h3>Alerts</h3><p className="meta">High findings notify while the app is open (Android + web). No background monitoring in v1 — closed time is simply not observed.</p>
-      <button className="danger" onClick={()=>{if(confirm("Clear all SurfaceMap data on this device?"))setState(empty)}}>Clear all data</button>
+      <button className="danger" onClick={()=>{if(confirm("Clear all PerimeterMap data on this device?"))setState(empty)}}>Clear all data</button>
     </section>}
-    <footer>SurfaceMap v0.1.0 · local-first, no login · passive public sources only · data stays on this device</footer>
+    <footer>PerimeterMap v0.2.0 · local-first, no login · passive public sources only · data stays on this device</footer>
   </div>;
 }

@@ -1,6 +1,6 @@
-# SurfaceMap scanner service (Python + FastAPI + PostgreSQL)
+# PerimeterMap scanner service (Python + FastAPI + PostgreSQL)
 
-Server companion to the SurfaceMap app: the same passive external
+Server companion to the PerimeterMap app: the same passive external
 attack-surface scan, as an API with snapshot history in a real database.
 **Passive only** — Cert Spotter CT logs (crt.sh fallback), Cloudflare
 DNS-over-HTTPS, and RDAP. No port scanning, no probing of target hosts.

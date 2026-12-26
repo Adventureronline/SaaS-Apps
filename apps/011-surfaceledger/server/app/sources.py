@@ -28,7 +28,7 @@ def make_client(transport=None) -> httpx.AsyncClient:
                              proxy=proxy if transport is None else None,
                              verify=ca if ca and os.path.exists(ca) else True,
                              trust_env=False, follow_redirects=True,
-                             headers={"user-agent": "SurfaceMap/0.1"})
+                             headers={"user-agent": "PerimeterMap/0.1"})
 
 
 class SourceError(RuntimeError):

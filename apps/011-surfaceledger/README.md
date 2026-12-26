@@ -1,18 +1,21 @@
-# SurfaceMap — External Attack Surface Monitor (App #11, O33)
+# PerimeterMap — External Attack Surface Monitor (App #11, O33)
+
+> Renamed PerimeterMap (formerly SurfaceLedger, briefly SurfaceMap) in the v0.2 deep-fix pass. Folder, app identifier and v0.1 release history keep the old name for upgrade-in-place.
+
 
 **What does the internet see of your company — forgotten subdomains, expiring
 certs, weak email DNS, new assets since last check?**
 
 A marketing microsite from 2023 still points at a deleted cloud app. Anyone can
-claim that name and serve content on your subdomain. SurfaceMap charts your
+claim that name and serve content on your subdomain. PerimeterMap charts your
 external surface passively and diffs it scan to scan, so new and vanished
 assets surface before attackers find them.
 
 ## Download
 
-Renamed from SurfaceLedger to SurfaceMap (2026-12-26). The downloadable
+Renamed from SurfaceLedger to PerimeterMap (2026-12-26). The downloadable
 builds below are still the previous v0.1.0 release under the old name/tag;
-a SurfaceMap-named release has not been cut yet.
+a PerimeterMap-named release has not been cut yet.
 
 - Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/app-debug.apk)
 - Windows: [SurfaceLedger_0.1.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/SurfaceLedger_0.1.0_x64-setup.exe) (MSI also on the [release page](https://github.com/Adventureronline/SaaS-Apps/releases/tag/surfaceledger-v0.1.0))

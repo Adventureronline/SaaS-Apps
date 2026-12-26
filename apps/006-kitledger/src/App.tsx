@@ -209,11 +209,11 @@ export default function App(){
     <button className="danger" onClick={()=>{if(confirm('Delete ALL assets on this device? Export a backup first.'))setAssets([])}}>CLEAR EVERYTHING</button>
    </div>
    <p className="fine">Privacy: data lives on this device only. No login, no cloud. MAC lookup downloads the whole registry and matches your MAC locally — the MAC itself is not sent to a lookup API. History is append-only in-app, not tamper-proof. Data from before the KitVault rename is migrated automatically on first open.</p>
-   <p className="fine">KitVault v0.1.0 · App #006 of the SaaS 200 campaign · local-first, no login</p>
+   <p className="fine">KitVault v0.2.0 · App #006 of the SaaS 200 campaign · local-first, no login</p>
   </section>}
 
   {editing&&<Editor a={editing} setA={setEditing} save={saveAsset} macLookup={macLookup} setMacInput={setMacInput} macResult={macResult}/>}
-  <footer>KitVault v0.1.0 · App #006 · local-first, no login</footer>
+  <footer>KitVault v0.2.0 · App #006 · local-first, no login</footer>
  </div>
 }
 function Editor({a,setA,save,macLookup,setMacInput,macResult}:any){

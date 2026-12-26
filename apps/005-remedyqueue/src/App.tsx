@@ -149,7 +149,7 @@ export default function App() {
           <td>{priority(f, sla, today).band} {priority(f, sla, today).score}</td><td>{f.owner || 'unassigned'}</td>
           <td>{f.status}</td><td>{dueDate(f, sla)}{isOverdue(f, sla, today) ? ' OVERDUE' : ''}</td></tr>)}</tbody></table>
       </section>
-      <p className="mut small noprint" style={{ textAlign: 'center' }}>RemedyQueue · App #005 of the SaaS 200 campaign · local-first, no login · priority score is a heuristic, not a risk verdict · downloads are the v0.1.1 release; this source may be ahead of it</p>
+      <p className="mut small noprint" style={{ textAlign: 'center' }}>RemedyQueue · App #005 of the SaaS 200 campaign · local-first, no login · priority score is a heuristic, not a risk verdict · downloads are the v0.2.0 release; this source may be ahead of it</p>
     </main>
     <div className="bottomnav">{(['queue', 'board', 'lookup', 'import', 'vault'] as View[]).map(v =>
       <button key={v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{v}</button>)}

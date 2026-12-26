@@ -4,7 +4,7 @@ import { match, diagnose, applyMatch, makeSampleBank, sampleQs, parseQuestions, 
 const TODAY = '2026-12-26'
 const bank = makeSampleBank(new Date(TODAY + 'T00:00:00Z'))
 
-describe('answervault matching', () => {
+describe('questdesk matching', () => {
   it('matches encryption at rest with high confidence and terms', () => {
     const m = match('Is data encrypted at rest with AES-256?', bank, TODAY)
     expect(m?.a.id).toBe('a1'); expect(m!.score).toBeGreaterThanOrEqual(75); expect(m!.label).toBe('High')
@@ -45,7 +45,7 @@ describe('answervault matching', () => {
   })
 })
 
-describe('answervault dates (relative samples)', () => {
+describe('questdesk dates (relative samples)', () => {
   it('sample dates are relative: one expired, one expiring soon, rest live', () => {
     expect(bank.filter(a => stale(a, TODAY))).toHaveLength(1)
     expect(bank.filter(a => expiringSoon(a, 30, TODAY))).toHaveLength(1)
@@ -63,7 +63,7 @@ describe('answervault dates (relative samples)', () => {
   })
 })
 
-describe('answervault import/export', () => {
+describe('questdesk import/export', () => {
   it('parses CSV sections, quoted commas, numbering; dedupes', () => {
     const q = parseQuestions('Section,Question\nAccess,Do you use MFA?\n1. Plain question here?\nAccess,Do you use MFA?\nPrivacy,"Where is data hosted, exactly?"')
     expect(q).toHaveLength(3)

@@ -1,4 +1,4 @@
-"""SurfaceMap passive scanner service (FastAPI).
+"""PerimeterMap passive scanner service (FastAPI).
 
 POST /scans runs one passive scan of an attested domain: Cert Spotter CT
 (crt.sh fallback) + Cloudflare DoH + RDAP, graded by the same transparent
@@ -20,7 +20,7 @@ from .sources import (MAX_HOST_DNS, SourceError, enrich_hosts, fetch_ct,
                       fetch_dns,
                       fetch_rdap, make_client)
 
-app = FastAPI(title="SurfaceMap scanner", version="0.1.0")
+app = FastAPI(title="PerimeterMap scanner", version="0.1.0")
 store = Store()
 # Injectable for tests (httpx.MockTransport); None = real network.
 transport: httpx.AsyncBaseTransport | None = None
@@ -33,7 +33,7 @@ class ScanRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "surfacemap-scanner",
+    return {"ok": True, "service": "perimetermap-scanner",
             "database": "postgres" if store.is_pg else "sqlite"}
 
 

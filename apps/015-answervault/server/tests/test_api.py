@@ -9,7 +9,7 @@ rel = lambda days: (date.today() + timedelta(days=days)).isoformat()
 
 
 def test_flow():
-    assert c.get("/health").json() == {"ok": True, "service": "answervault"}
+    assert c.get("/health").json() == {"ok": True, "service": "questdesk"}
     a = c.post("/answers", json={"topic": "Encryption at rest", "answer": "AES-256",
                "evidence": "https://example.com/e", "approved_by": "CISO",
                "expires_at": rel(300), "keywords": "encryption rest aes256 aes 256 data"}).json()

@@ -1,10 +1,10 @@
 [package]
-name = "answervault"
+name = "questdesk"
 version = "0.2.0"
 edition = "2021"
 
 [lib]
-name = "answervault_lib"
+name = "questdesk_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

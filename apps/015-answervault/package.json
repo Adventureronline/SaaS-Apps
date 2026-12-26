@@ -6,7 +6,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
-  "description": "AnswerVault \u2014 security questionnaire automation from an approved answer bank. Local-first Windows + Android, Python FastAPI companion.",
+  "description": "QuestDesk \u2014 security questionnaire automation from an approved answer bank. Local-first Windows + Android, Python FastAPI companion.",
   "devDependencies": {
     "@capacitor/cli": "^7.4.0",
     "@resvg/resvg-js": "^2.6.2",
@@ -18,7 +18,7 @@
     "vite": "^6.3.0",
     "vitest": "^3.2.0"
   },
-  "name": "answervault",
+  "name": "questdesk",
   "private": true,
   "scripts": {
     "build": "tsc -b && vite build",

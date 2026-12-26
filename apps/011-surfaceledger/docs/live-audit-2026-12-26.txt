@@ -1,4 +1,4 @@
-SurfaceMap live-source audit — 2026-12-26 (passive public sources only)
+PerimeterMap live-source audit — 2026-12-26 (passive public sources only)
 Sources: Cert Spotter CT (ACAO *), Cloudflare DoH (ACAO *), rdap.org (ACAO *)
 
 google.com   CT 400 issuances / 4 pages (CAP HIT, labelled) -> 445 hosts

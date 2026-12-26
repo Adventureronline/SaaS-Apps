@@ -1,4 +1,4 @@
-"""Live passive-source proof for the SurfaceMap scanner service.
+"""Live passive-source proof for the PerimeterMap scanner service.
 
 Runs one real scan (example.com + github.com) through the same code path as
 POST /scans, against Cert Spotter CT + Cloudflare DoH + RDAP. No probing.

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AnswerVault",
+  "productName": "QuestDesk",
   "version": "0.2.0",
   "identifier": "com.adventurer.answervault",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "AnswerVault \u2014 Backup & Recovery Verification",
+        "title": "QuestDesk \u2014 Backup & Recovery Verification",
         "width": 1240,
         "height": 840,
         "minWidth": 380,

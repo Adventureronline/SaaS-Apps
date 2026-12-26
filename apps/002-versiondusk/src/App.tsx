@@ -627,7 +627,7 @@ function Vault({ items, setItems, notify, setNotify, toast }: {
             <button className="btn small ghost" onClick={() => { setItems(p => p.filter(i => !i.sample)); toast('Sample records cleared.'); }}>Clear samples</button>
             <button className="btn small danger" onClick={() => { if (confirm('Delete the whole ledger on this device? Export a backup first if unsure.')) { setItems(() => []); toast('Ledger cleared.'); } }}>Clear everything</button>
           </div>
-          <p className="muted small">{items.length} records · {items.filter(i => i.sample).length} samples · {items.filter(i => !i.sunsetDate && i.status !== 'done' && i.status !== 'ignored').length} without a sunset date · VersionDusk v0.1.0 (App #002, N152)</p>
+          <p className="muted small">{items.length} records · {items.filter(i => i.sample).length} samples · {items.filter(i => !i.sunsetDate && i.status !== 'done' && i.status !== 'ignored').length} without a sunset date · VersionDusk v0.2.0 (App #002, N152)</p>
         </div>
       </div>
     </section>

@@ -6,20 +6,20 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql://surfacemap:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/surfacemap
+      DATABASE_URL: postgresql://perimetermap:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/perimetermap
     depends_on:
       postgres:
         condition: service_healthy
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: surfacemap
+      POSTGRES_USER: perimetermap
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
-      POSTGRES_DB: surfacemap
+      POSTGRES_DB: perimetermap
     volumes:
       - pg-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U surfacemap"]
+      test: ["CMD-SHELL", "pg_isready -U perimetermap"]
       interval: 3s
       timeout: 3s
       retries: 10

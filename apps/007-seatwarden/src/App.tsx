@@ -271,7 +271,7 @@ export default function App() {
         setForm(null);
       }}>Save</button><button onClick={() => setForm(null)}>Cancel</button></div>
     </div></div>}
-    <footer>SeatWarden v0.1.0 · App #007 · local-first, no login · waste priced from your data only</footer>
+    <footer>SeatWarden v0.2.0 · App #007 · local-first, no login · waste priced from your data only</footer>
   </div>;
 }
 function SeatMap({ r }: { r: L.Recon }) {
