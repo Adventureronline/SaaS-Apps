@@ -89,3 +89,75 @@ describe('NVD parsing + chain', () => {
     expect(fallback.cvss).toBe(10); expect(fallback.sources).toEqual(['OSV.dev']);
   });
 });
+
+import { dueDate as dd, findingsFromCsv as fcsv, findingsToCsv as ftocsv, isValidDate, parseEpss as pe, parseNvd as pn, priority as pr, queueOrder as qo, samples as smp, severityBand } from './lib';
+describe('audit fixes', () => {
+  it('strict dates reject rollovers', () => {
+    expect(isValidDate('2026-02-30')).toBe(false);
+    expect(isValidDate('2026-13-01')).toBe(false);
+    expect(isValidDate('2024-02-29')).toBe(true);
+    expect(isValidDate('20/12/2026')).toBe(false);
+  });
+  it('unknown CVSS is labelled unknown, SLA uses medium clock', () => {
+    expect(severityBand(null)).toBe('unknown');
+    expect(dd(base({ cvss: null }), DEFAULT_SLA)).toBe('2027-01-19');
+    expect(ftocsv([base({ cvss: null, sample: true })], DEFAULT_SLA)).toContain('unknown');
+    expect(ftocsv([base({ sample: true })], DEFAULT_SLA)).toContain('yes');
+  });
+  it('KEV not-flagged is not claimed as not-in-KEV; tiny EPSS scores 0', () => {
+    const p = pr(base({ epss: 0.0001 }), DEFAULT_SLA, '2026-12-24');
+    expect(p.parts.some(x => x.label.includes('verify with CVE lookup'))).toBe(true);
+    expect(p.parts.find(x => x.label.startsWith('EPSS'))?.points).toBe(0);
+  });
+  it('P1 KEV outranks higher-scoring P2', () => {
+    const kevLow = base({ cve: 'CVE-2020-1111', cvss: 4, kev: true, exposure: 'isolated' });
+    const hotP2 = base({ cve: 'CVE-2020-2222', cvss: 9.8, epss: 0.2, exposure: 'internet', importance: 'high' });
+    expect(pr(kevLow, DEFAULT_SLA, '2026-12-24').band).toBe('P1');
+    expect(qo([hotP2, kevLow], DEFAULT_SLA, '2026-12-24')[0]).toBe(kevLow);
+  });
+  it('CVSS vector: v4/v2/malformed return null, never a wrong score', () => {
+    expect(cvssFromVector('CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N')).toBeNull();
+    expect(cvssFromVector('AV:N/AC:M/Au:N/C:C/I:C/A:C')).toBeNull();
+    expect(cvssFromVector('CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H')).toBeNull();
+  });
+  it('NVD parser never substitutes another CVE record; bad refs dropped', () => {
+    const j = { vulnerabilities: [{ cve: { id: 'CVE-2021-44228', descriptions: [{ lang: 'en', value: 'x.' }], metrics: {}, references: [{ url: 'javascript:alert(1)' }, { url: 'https://example.com/a' }] } }] };
+    expect(pn(j, 'CVE-2024-6387')).toBeNull();
+    expect(pn(j, 'CVE-2021-44228')!.references).toEqual(['https://example.com/a']);
+  });
+  it('EPSS parser rejects NaN/out-of-range', () => {
+    expect(pe({ data: [{ cve: 'CVE-1', epss: 'abc', percentile: '2' }] }, 'CVE-1')).toEqual({ epss: null, percentile: null });
+  });
+  it('CSV: severity word does not invent CVSS; bad values warned, BOM ok', () => {
+    const csv = '\uFEFFCVE,Host,Severity,CVSS,First Seen,Status,Exposure\nCVE-2024-6387,bastion,critical,,2026-12-20,open,internet\nCVE-2021-44228,web,,99,2999-01-01,weird,moon';
+    const { rows, warnings } = fcsv(csv, [], '2026-12-24');
+    expect(rows.length).toBe(2);
+    expect(rows[0].cvss).toBeNull();
+    expect(rows[0].history[0].what).toContain('scanner severity "critical"');
+    expect(rows[1].cvss).toBeNull();
+    expect(rows[1].discovered).toBe('2026-12-24');
+    expect(warnings.length).toBe(2);
+  });
+  it('CSV roundtrip keeps kev/sample/fix/due override', () => {
+    const out = ftocsv([base({ kev: true, sample: true, fix: 'patch it', dueOverride: '2027-02-01' })], DEFAULT_SLA);
+    const back = fcsv(out, [], '2026-12-24');
+    expect(back.rows[0].kev).toBe(true);
+    expect(back.rows[0].sample).toBe(true);
+    expect(back.rows[0].fix).toBe('patch it');
+    expect(back.rows[0].dueOverride).toBe('2027-02-01');
+  });
+  it('samples: labelled, relative SLA states, varied statuses', () => {
+    const s = smp('2026-12-24');
+    expect(s.length).toBeGreaterThanOrEqual(12);
+    expect(s.every(x => x.sample && x.title.startsWith('SAMPLE') && x.asset.includes('(sample)'))).toBe(true);
+    expect(s.every(x => x.epss == null)).toBe(true); // EPSS changes daily - unknown, not stale
+    const overdue = s.filter(x => isOverdue(x, DEFAULT_SLA, '2026-12-24'));
+    expect(overdue.length).toBeGreaterThanOrEqual(3);
+    expect(s.some(x => x.status === 'verified')).toBe(true);
+    expect(s.some(x => x.status === 'false-positive')).toBe(true);
+    expect(s.some(x => x.cvss == null && x.status === 'new')).toBe(true);
+    expect(s.some(x => !x.owner)).toBe(true);
+    // relative dates: same overdue count a year later
+    expect(smp('2027-12-24').filter(x => isOverdue(x, DEFAULT_SLA, '2027-12-24')).length).toBe(overdue.length);
+  });
+});

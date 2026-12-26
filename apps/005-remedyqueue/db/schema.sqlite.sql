@@ -2,6 +2,8 @@
 -- Real schema for the vulnerability remediation register. The downloadable
 -- app is local-first; this schema is the database proof + import target for
 -- teams who want the queue in SQL. Dates are ISO-8601 text (YYYY-MM-DD).
+-- Status/severity values mirror the app (legacy open/in_progress/accepted/
+-- false_positive are also accepted so older CSV exports still load).
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS assets (
@@ -16,19 +18,29 @@ CREATE TABLE IF NOT EXISTS assets (
 
 CREATE TABLE IF NOT EXISTS findings (
   id INTEGER PRIMARY KEY,
-  cve_id TEXT NOT NULL,
+  cve_id TEXT NOT NULL DEFAULT '',   -- '' = config finding without a CVE
   title TEXT,
   asset_id INTEGER NOT NULL REFERENCES assets(id),
-  severity TEXT CHECK (severity IN ('critical','high','medium','low')),
+  severity TEXT CHECK (severity IS NULL OR severity IN
+    ('critical','high','medium','low','none','unknown')),
   cvss REAL CHECK (cvss IS NULL OR (cvss >= 0 AND cvss <= 10)),
   epss REAL CHECK (epss IS NULL OR (epss >= 0 AND epss <= 1)),
-  kev INTEGER NOT NULL DEFAULT 0 CHECK (kev IN (0,1)),  -- CISA known-exploited
+  kev INTEGER NOT NULL DEFAULT 0 CHECK (kev IN (0,1)),  -- 1 = CISA known-exploited; 0 = not flagged (not proof of absence)
+  kev_due_on TEXT,
+  exposure TEXT CHECK (exposure IS NULL OR exposure IN ('internet','internal','isolated')),
+  importance TEXT CHECK (importance IS NULL OR importance IN ('critical','high','normal')),
   owner TEXT,
-  status TEXT NOT NULL DEFAULT 'open'
-    CHECK (status IN ('open','in_progress','fixed','false_positive','accepted')),
+  status TEXT NOT NULL DEFAULT 'new'
+    CHECK (status IN ('new','triaged','in-progress','fixed','verified',
+                      'risk-accepted','false-positive',
+                      'open','in_progress','accepted','false_positive')),
   discovered_on TEXT NOT NULL,
   due_on TEXT,               -- SLA due date; NULL = not yet scheduled
   fixed_on TEXT,
+  fix TEXT,
+  evidence TEXT,
+  source TEXT,
+  is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0,1)),
   priority_score INTEGER,    -- transparent 0-100 heuristic, see queries.sql
   UNIQUE (cve_id, asset_id)  -- dedupe key, same as scanner CSV import
 );
