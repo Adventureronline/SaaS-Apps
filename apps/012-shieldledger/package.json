@@ -6,7 +6,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
-  "description": "ShieldLedger \u2014 ShieldLedger — external attack surface monitor: subdomains, certs, email DNS, change diff. Local-first Windows + Android.",
+  "description": "ShieldScore \u2014 SMB cybersecurity posture dashboard: 10 weighted controls scored with evidence, gaps ranked by lost points, live DMARC/SPF check. Local-first Windows + Android.",
   "devDependencies": {
     "@capacitor/cli": "^7.4.0",
     "@resvg/resvg-js": "^2.6.2",
@@ -18,7 +18,7 @@
     "vite": "^6.3.0",
     "vitest": "^3.2.0"
   },
-  "name": "shieldledger",
+  "name": "shieldscore",
   "private": true,
   "scripts": {
     "build": "tsc -b && vite build",

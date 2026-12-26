@@ -3,13 +3,13 @@ services:
     build: .
     ports: ["8000:8000"]
     environment:
-      DATABASE_URL: postgresql://shield:${POSTGRES_PASSWORD:-shield}@db:5432/shieldledger
+      DATABASE_URL: postgresql://shield:${POSTGRES_PASSWORD:-shield}@db:5432/shieldscore
     depends_on: [db]
   db:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: shield
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shield}
-      POSTGRES_DB: shieldledger
+      POSTGRES_DB: shieldscore
     volumes: [pgdata:/var/lib/postgresql/data]
 volumes: {pgdata: {}}
