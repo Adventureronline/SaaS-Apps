@@ -81,8 +81,6 @@ npm run icons     # regenerate Tauri/Android icons from public/icon.svg
 npx cap sync android           # sync web build into the Android project
 ```
 
-Stack: React + TypeScript + Vite, Capacitor (Android), Tauri (Windows).
-Installers: `.github/workflows/build-renewwatch.yml` at the repo root.
 
 ## Roadmap
 
@@ -90,3 +88,27 @@ Installers: `.github/workflows/build-renewwatch.yml` at the repo root.
    optional switch-on endpoint.
 2. Cloud sync/accounts only if Adventurer confirms the app and wants it.
 3. Play Store / signed Windows builds if the campaign goes commercial.
+
+## Stack & architecture
+
+**Stack:** React 19 + TypeScript + Vite (shared UI/domain code in `src/`,
+pure logic in `src/lib.ts` with Vitest tests in `src/lib.test.ts`) ·
+Capacitor 7 (Android shell + local notifications) · Tauri 2 / Rust
+(Windows shell, `src-tauri/`) · GitHub Actions CI/CD
+(`.github/workflows/build-renewwatch.yml`) building the APK + NSIS/MSI
+installers attached to GitHub Releases. Local-first: records persist in
+on-device local storage, JSON backup/restore moves data PC ↔ phone, no
+account and no app server.
+
+```text
+src/App.tsx (Horizon / Inventory / Inspector / Data & Vault)
+  -> src/lib.ts   urgency bands, renewal cycles, CSV, secret-paste detection
+  -> src/live.ts  Live Probe (only network path, user-typed hostname)
+       -> RDAP via IANA bootstrap (data.iana.org/rdap/dns.json)
+       -> Cert Spotter CT-log API (api.certspotter.com) latest logged cert
+  -> local storage + Capacitor local notifications (Android)
+```
+
+Live sources are public, keyless and read-only; a CORS-blocked or
+rate-limited answer is reported as unknown, never guessed. Secret values
+are refused at input and never stored — metadata only.

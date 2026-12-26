@@ -59,3 +59,29 @@ Unsigned installers (free-only): SmartScreen / unknown-apps warnings expected.
 ```bash
 npm ci && npm test && npm run build
 ```
+
+## Stack & architecture
+
+**Stack:** React 19 + TypeScript + Vite (shared UI/domain code in `src/`,
+pure logic in `src/lib.ts` with Vitest tests in `src/lib.test.ts`) ·
+Capacitor 7 (Android shell + local notifications) · Tauri 2 / Rust
+(Windows shell, `src-tauri/`) · GitHub Actions CI/CD
+(`.github/workflows/build-kitledger.yml`) building the APK + NSIS/MSI
+installers attached to GitHub Releases. Local-first: records persist in
+on-device local storage, JSON backup/restore moves data PC ↔ phone, no
+account and no app server.
+
+```text
+src/App.tsx (Register / People & Offboarding / Lifecycle / Labels)
+  -> src/lib.ts   custody state, depreciation/refresh rules, CSV import
+                  conflict + placeholder-serial handling, MAC parsing
+  -> qrcode       printable QR labels (tag ID only, no personal data)
+  -> live lookup  Wireshark manuf registry (IEEE OUI prefixes,
+                  wireshark.org, CORS-enabled, no key) fetched once and
+                  matched locally; randomized MACs detected and refused
+  -> local storage + Capacitor local notifications (Android)
+```
+
+The MAC registry is the only network call, and only the 3-byte OUI prefix
+is matched against the downloaded registry — full MACs are not sent to a
+lookup API. Proof: `docs/live-mac-proof.txt`.

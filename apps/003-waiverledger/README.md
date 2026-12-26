@@ -81,3 +81,26 @@ node scripts/make-icons.mjs
 npx cap sync android
 npx tauri build # Windows installer (on Windows / CI)
 ```
+
+## Stack & architecture
+
+**Stack:** React 19 + TypeScript + Vite (shared UI/domain code in `src/`,
+pure logic in `src/lib.ts` with Vitest tests in `src/lib.test.ts`) ·
+Capacitor 7 (Android shell + local notifications) · Tauri 2 / Rust
+(Windows shell, `src-tauri/`) · GitHub Actions CI/CD
+(`.github/workflows/build-waiverledger.yml`) building the APK + NSIS/MSI
+installers attached to GitHub Releases. Local-first: records persist in
+on-device local storage, JSON backup/restore moves data PC ↔ phone, no
+account and no app server.
+
+```text
+src/App.tsx (Register / Risk Matrix / Review Agenda / Dossier)
+  -> src/lib.ts   5x5 inherent/residual risk, governance lint rules,
+                  approval/renewal state machine, CSV/Markdown import
+  -> local storage (append-only history) + Capacitor local notifications
+```
+
+**Live sources: none, by design.** WaiverLedger makes no network calls —
+exceptions, approvers and evidence links never leave the device. Imported
+registers arrive as CSV/Markdown files the user supplies; exports are
+formula-injection-neutralized CSV, JSON backup and printable dossiers.

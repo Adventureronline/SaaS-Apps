@@ -58,3 +58,32 @@ Android *Install anyway*.
 React + TypeScript + Vite, Capacitor (Android), Tauri (Windows).
 `npm test` (vitest), `npm run build`, `node scripts/os-proof.mjs` re-checks
 the live lifecycle source.
+
+## Stack & architecture
+
+**Stack:** React 19 + TypeScript + Vite (shared UI/domain code in `src/`,
+pure logic in `src/lib.ts` with Vitest tests in `src/lib.test.ts`) ·
+Capacitor 7 (Android shell + local notifications) · Tauri 2 / Rust
+(Windows shell, `src-tauri/`) · GitHub Actions CI/CD
+(`.github/workflows/build-patchledger.yml`) building the APK + NSIS/MSI
+installers attached to GitHub Releases. Local-first: records persist in
+on-device local storage, JSON backup/restore moves data PC ↔ phone, no
+account and no app server.
+
+```text
+src/App.tsx (Flight Line board / Fleet / Waves / Import / Vault)
+  -> src/lib.ts   compliance state machine (compliant / due-soon /
+                  overdue / reboot-pending / stale / EOL / exempt /
+                  unknown), policy windows, aging, snapshot trend,
+                  Intune/Jamf-style CSV import dedupe
+  -> live lookup  endoflife.date API (public, CORS-open, no key) for
+                  Windows/macOS/Ubuntu/Android/iOS support cycles;
+                  unmatched versions stay EOL-unknown
+  -> local storage (devices + policy snapshots) + Capacitor local
+     notifications (Android)
+```
+
+PatchLedger grades imported/manual fleet data only — no agent, no vendor
+API, no patch installation — and the printable auditor report states the
+policy snapshot and data source behind every percentage.
+Proof: `docs/live-os-proof.txt`.

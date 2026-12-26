@@ -57,3 +57,28 @@ Data stays on-device; only FX requests leave it (no data sent).
 
 React + TypeScript + Vite, Capacitor (Android), Tauri (Windows).
 `npm test`, `npm run build`, `node scripts/make-icons.mjs`.
+
+## Stack & architecture
+
+**Stack:** React 19 + TypeScript + Vite (shared UI/domain code in `src/`,
+pure logic in `src/lib.ts` with Vitest tests in `src/lib.test.ts`) ·
+Capacitor 7 (Android shell + local notifications) · Tauri 2 / Rust
+(Windows shell, `src-tauri/`) · GitHub Actions CI/CD
+(`.github/workflows/build-seatwarden.yml`) building the APK + NSIS/MSI
+installers attached to GitHub Releases. Local-first: records persist in
+on-device local storage, JSON backup/restore moves data PC ↔ phone, no
+account and no app server.
+
+```text
+src/App.tsx (Reconciliation / Seat Map / Renewals / Savings Ledger)
+  -> src/lib.ts   unused/ghost/leaver reconciliation, waste math in minor
+                  units, two-CSV import preview/dedupe, renewal windows
+  -> live FX      Frankfurter API (api.frankfurter.dev, ECB reference
+                  rates, CORS-open, no key); cached rate date always
+                  shown, offline rates labelled stale
+  -> local storage + Capacitor local notifications (Android)
+```
+
+Imported billing/user rows never leave the device; the FX request carries
+only currency codes. No vendor connection, no usage telemetry, nothing is
+cancelled automatically. Proof: `docs/live-fx-proof.txt`.

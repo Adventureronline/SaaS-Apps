@@ -66,3 +66,28 @@ node scripts/eol-proof.mjs   # live endoflife.date proof
 Android (Capacitor) and Windows (Tauri) shells share this codebase; installers
 are built by GitHub Actions (`.github/workflows/build-versiondusk.yml`) on
 manual dispatch or a `versiondusk-v*` release tag.
+
+## Stack & architecture
+
+**Stack:** React 19 + TypeScript + Vite (shared UI/domain code in `src/`,
+pure logic in `src/lib.ts` with Vitest tests in `src/lib.test.ts`) ·
+Capacitor 7 (Android shell + local notifications) · Tauri 2 / Rust
+(Windows shell, `src-tauri/`) · GitHub Actions CI/CD
+(`.github/workflows/build-versiondusk.yml`) building the APK + NSIS/MSI
+installers attached to GitHub Releases. Local-first: records persist in
+on-device local storage, JSON backup/restore moves data PC ↔ phone, no
+account and no app server.
+
+```text
+src/App.tsx (Dusk Board / Ledger / Import / Vault)
+  -> src/lib.ts   countdowns, package.json/requirements.txt/CSV parsers,
+                  Deprecation/Sunset header parsing, EOL cycle matching
+  -> src/live.ts  live checks (only network path)
+       -> endoflife.date API (public, CORS-open, no key)
+       -> user-supplied API URL probe: Deprecation (RFC 9745),
+          Sunset (RFC 8594) and Link response headers
+  -> local storage + Capacitor local notifications (Android)
+```
+
+Every warning carries its source and last-checked timestamp; an
+unpublished or CORS-hidden date stays unknown instead of being invented.
