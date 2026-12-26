@@ -12,12 +12,12 @@ is a lookup, not a guess.
 
 ## Download
 
-Release pending the rename (no `outagewire-v0.1.0` release published yet —
+Release pending the rename (no `outagewire-v0.2.0` release published yet —
 the links below are the planned tag, they will 404 until it ships):
 
-- Android APK: https://github.com/Adventureronline/SaaS-Apps/releases/download/outagewire-v0.1.0/app-debug.apk
-- Windows installer: https://github.com/Adventureronline/SaaS-Apps/releases/download/outagewire-v0.1.0/OutageWire_0.1.0_x64-setup.exe
-- All releases: https://github.com/Adventureronline/SaaS-Apps/releases/tag/outagewire-v0.1.0
+- Android APK: https://github.com/Adventureronline/SaaS-Apps/releases/download/outagewire-v0.2.0/app-debug.apk
+- Windows installer: https://github.com/Adventureronline/SaaS-Apps/releases/download/outagewire-v0.2.0/OutageWire_0.2.0_x64-setup.exe
+- All releases: https://github.com/Adventureronline/SaaS-Apps/releases/tag/outagewire-v0.2.0
 
 Unsigned builds: Windows SmartScreen → More info → Run anyway; Android →
 allow install from this source. Free-only distribution.

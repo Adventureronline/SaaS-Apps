@@ -51,3 +51,12 @@ def test_unknown_never_operational_timeout_and_404():
         body=c.post(f"/dependencies/{dep}/check").json()
         assert body["indicator"]=="unknown" and "did not return JSON" in body["error"]
     assert c.post("/dependencies/nope/check").status_code==404
+
+def test_parse_and_resolve_edges():
+    assert parse_status({"status":"major"})[0]=="unknown"
+    assert parse_status({"components":["junk",None,{"status":"banana"}]})[0]=="unknown"
+    assert parse_status({"components":[{"status":"operational"}]})[0]=="none"
+    incs=[i for i in c.get("/incidents").json() if i["resolved_at"]]
+    assert incs, "flow test resolved an incident first"
+    again=c.post(f"/incidents/{incs[0]['id']}/resolve").json()
+    assert again["resolved_at"]==incs[0]["resolved_at"]  # idempotent, duration never extends

@@ -88,12 +88,10 @@ export function addIncidentDeduped(incidents:Incident[],candidate:Incident):{inc
  return dup?{incidents,added:false}:{incidents:[candidate,...incidents],added:true};
 }
 export function dedupeIncidents(incidents:Incident[]):Incident[]{
- const seen=new Set<string>();const out:Incident[]=[];
+ const out:Incident[]=[];
  for(const i of [...incidents].sort((a,b)=>a.startedAt-b.startedAt)){
-   const key=i.depId+'|'+normTitle(i.title)+'|'+Math.floor(i.startedAt/(6*3600000));
-   const openKey=i.depId+'|open';
-   if(seen.has(key)||(!i.resolvedAt&&seen.has(openKey)))continue;
-   seen.add(key);if(!i.resolvedAt)seen.add(openKey);out.push(i);
+   const dup=out.some(k=>k.depId===i.depId&&((!k.resolvedAt&&!i.resolvedAt)||(normTitle(k.title)===normTitle(i.title)&&i.startedAt-k.startedAt<6*3600000)));
+   if(!dup)out.push(i);
  }
  return out.sort((a,b)=>b.startedAt-a.startedAt);
 }

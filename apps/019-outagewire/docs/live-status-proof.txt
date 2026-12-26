@@ -41,3 +41,13 @@ Duplicate   Cloudflare preset URL re-added under another name
 
 No parsing gaps found: every live feed parsed to its real indicator,
 including Cloudflare's live minor degradation.
+
+RE-CHECK 2026-12-26T17:06Z (all six presets, live status.json)
+GitHub      indicator=none   "All Systems Operational"  (now verified live;
+            page updated_at 2026-12-26T16:09:15Z)
+Cloudflare  indicator=minor  "Partially Degraded Service" (still genuinely
+            degraded; page updated_at 2026-12-26T17:02:12Z — DEGRADED)
+Discord     indicator=none   "All Systems Operational"
+OpenAI      indicator=none   "All Systems Operational"
+Vercel      indicator=none   "All Systems Operational"
+Atlassian   indicator=none   "All Systems Operational"

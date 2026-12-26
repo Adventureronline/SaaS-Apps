@@ -152,6 +152,6 @@ export default function App(){
    </div>
    <p className="note">Honest limits: status pages are vendor-reported and can lag reality; checks run while the app is open (no 24/7 background paging in v1); unknown means the check failed, never “probably fine”. Backend: Python FastAPI + PostgreSQL in server/.</p>
   </main>}
-  <footer>OutageWire v0.1.0 · local-first, no login · live Statuspage wire · data stays on this device</footer>
+  <footer>OutageWire v0.2.0 · local-first, no login · live Statuspage wire · data stays on this device</footer>
  </div>
 }

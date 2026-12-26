@@ -60,4 +60,22 @@ describe('outagewire',()=>{
    expect(addIncidentDeduped([base],{...again,depId:'d2'}).added).toBe(true);
    expect(dedupeIncidents([base,again,{...again,id:'c',startedAt:1000000+120000}])).toHaveLength(1);
  });
+ it('impact/MTTR edges: unknown and operational never count as hit',()=>{
+   const dep=(id:string,features:string[])=>({id,name:id,provider:id,statusUrl:'https://x.io/api/v2/status.json',pageUrl:'https://x.io',features,owner:'P',criticality:'high' as const});
+   const chk=(indicator:any)=>[{at:1,indicator,description:'',latencyMs:1,error:''}];
+   const deps=[dep('a',['F1']),dep('b',['F2']),dep('c',['F3']),dep('d',['F4']),dep('e',['F5'])];
+   const hist={a:chk('unknown'),b:chk('none'),c:chk('maintenance'),d:chk('critical'),e:[]};
+   expect(impactedFeatures(deps,hist).map(i=>i.feature)).toEqual(['F4','F3']); // worst first, unknown/none/no-check excluded
+   expect(uptimePct(chk('unknown'))).toBeNull();
+   const inc=(startedAt:number,resolvedAt:number|null):Incident=>({id:'x'+startedAt,depId:'a',title:'t',startedAt,resolvedAt,impact:'major',note:''});
+   expect(mttrMin([])).toBeNull();
+   expect(mttrMin([inc(1000,null)])).toBeNull(); // open only
+   expect(mttrMin([inc(1000,1000),inc(5000,1000)])).toBeNull(); // zero/negative durations ignored, not averaged in
+   expect(mttrMin([inc(0,60*60000),inc(0,120*60000),inc(0,null)])).toBe(90);
+   // same-title pair straddling a fixed 6h clock boundary still dedupes
+   const boundary=6*3600000;
+   expect(dedupeIncidents([inc(boundary-60000,boundary),inc(boundary+60000,null)])).toHaveLength(1);
+   expect(parseStatus({status:'major'}).indicator).toBe('unknown');
+   expect(parseStatus({components:['junk',null,{status:'banana'}]}).indicator).toBe('unknown');
+ });
 });

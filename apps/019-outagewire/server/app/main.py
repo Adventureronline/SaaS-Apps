@@ -31,12 +31,13 @@ def parse_status(payload):
     # Forgiving about casing/synonyms/components, never guesses operational.
     if not isinstance(payload, dict):
         return "unknown", "Unrecognised status payload"
-    s = payload.get("status") or {}
+    s = payload.get("status")
+    if not isinstance(s, dict): s = {}
     ind = normalize_indicator(s.get("indicator"))
     desc = str(s.get("description") or "").strip()
     if ind == "unknown" and isinstance(payload.get("components"), list):
         for c in payload["components"]:
-            ci = normalize_indicator((c or {}).get("status"))
+            ci = normalize_indicator(c.get("status") if isinstance(c, dict) else None)
             if RANK[ci] > RANK[ind]: ind = ci
         if ind != "unknown" and not desc: desc = "Derived from component statuses"
     if not desc:
@@ -123,6 +124,7 @@ def impact():
         if last and last["indicator"] in ("minor","major","critical","maintenance"):
             for f in [x.strip() for x in dep["features"].split(",") if x.strip()]:
                 out.append({"feature":f,"dependency":dep["name"],"indicator":last["indicator"]})
+    out.sort(key=lambda x: (-RANK[x["indicator"]], x["feature"]))
     return {"impacted":out,"count":len(out)}
 
 @app.get("/incidents")
@@ -132,6 +134,9 @@ def incidents(): return q("SELECT * FROM incidents ORDER BY started_at DESC")
 def resolve(incident_id: str):
     inc=q("SELECT * FROM incidents WHERE id=?",(incident_id,),one=True)
     if not inc: raise HTTPException(404,"incident not found")
+    if inc["resolved_at"]:  # idempotent: never extend a resolved duration/MTTR
+        return {"id":incident_id,"resolved_at":inc["resolved_at"],
+                "duration_min":round((inc["resolved_at"]-inc["started_at"])/60000)}
     at=int(time.time()*1000)
     q("UPDATE incidents SET resolved_at=? WHERE id=?",(at,incident_id))
     return {"id":incident_id,"resolved_at":at,"duration_min":round((at-inc["started_at"])/60000)}
