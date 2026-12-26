@@ -1,0 +1,15 @@
+# Local dev: AccessWarden API + PostgreSQL. Change password before non-local use.
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      DATABASE_URL: postgresql://accesswarden:changeme@postgres:5432/accesswarden
+    depends_on:
+      postgres: {condition: service_healthy}
+  postgres:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: accesswarden, POSTGRES_PASSWORD: changeme, POSTGRES_DB: accesswarden}
+    volumes: [pg-data:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL","pg_isready -U accesswarden"], interval: 3s, timeout: 3s, retries: 10}
+volumes: {pg-data: {}}

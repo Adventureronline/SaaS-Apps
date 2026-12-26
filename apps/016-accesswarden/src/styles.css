@@ -1,0 +1,18 @@
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif;background:#14112e;color:#e7e5ff}
+.wrap{max-width:1180px;margin:auto;padding:22px}header{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.logo{width:58px;height:58px;border:3px solid #f59e0b;border-radius:14px;display:grid;place-items:center;font-size:30px;background:#1e1b4b}
+h1{margin:0;letter-spacing:.14em;color:#fff}header p{margin:2px 0;color:#a5b4fc}
+nav{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;background:#252152;color:#e7e5ff;border:1px solid #6366f1;border-radius:10px;padding:9px 14px;cursor:pointer}
+button.on{background:#f59e0b;color:#1e1b4b;border-color:#f59e0b;font-weight:700}button.danger{background:#7f1d1d;border-color:#ef4444}
+.strip{height:10px;margin:18px 0;background:repeating-linear-gradient(45deg,#f59e0b 0 16px,#1e1b4b 16px 32px);border-radius:4px}
+.note,.msg{background:#1e1b4b;border-left:4px solid #f59e0b;padding:12px 16px;border-radius:8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.card{background:#1e1b4b;border:1px solid #4338ca;border-radius:16px;padding:18px}
+.big b{display:block;font-size:44px;color:#fbbf24}.big.red b{color:#f87171}
+.finding,.grant{display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:#1e1b4b;border:1px solid #4338ca;border-radius:12px;padding:12px 16px;margin:8px 0}
+.finding.high{border-left:6px solid #ef4444}.finding.medium{border-left:6px solid #f59e0b}.finding.low{border-left:6px solid #6366f1}
+.grant span{color:#a5b4fc}.grant button{margin-left:auto}.grant button+button{margin-left:0}
+input,select{font:inherit;background:#14112e;color:#fff;border:1px solid #6366f1;border-radius:8px;padding:9px;margin:4px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}footer{color:#818cf8;margin:28px 0;font-size:14px}
+@media(max-width:640px){nav{margin-left:0}.big b{font-size:34px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
