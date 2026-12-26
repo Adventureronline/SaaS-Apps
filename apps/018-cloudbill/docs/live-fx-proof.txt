@@ -1,0 +1,37 @@
+CloudBill live-input proof
+Generated: 2026-12-26T15:34:25Z
+
+== FX primary source: Frankfurter (ECB reference rates, no key) ==
+GET https://api.frankfurter.dev/v1/latest?base=USD&symbols=INR,EUR,GBP,JPY
+HTTP 200  {"amount": 1.0, "base": "USD", "date": "2026-12-24", "rates": {"EUR": 0.93502, "GBP": 0.78278, "INR": 92.89, "JPY": 161.95}}
+GET https://api.frankfurter.dev/v1/latest?base=USD  -> base=USD amount=1.0 date=2026-12-24 rates=29 currencies
+Note: USD is absent from rates because it is the base; CloudBill pins USD=1 (sanitizeRates).
+App validates base=USD, amount=1, ISO date, and INR/EUR/GBP/JPY all present before replacing cache; merges over cached rates so no currency is lost.
+
+Conversion checks (amount / rate[from] * rate[to], rates above):
+  100 USD -> INR 9289.00
+  100 USD -> EUR 93.5020
+  100 USD -> GBP 78.2780
+  100 USD -> JPY 16195.00
+  210 EUR (sample Azure backups) -> USD 224.59 -> INR 20862.55
+  100 GBP -> JPY 20689.08
+  16195 JPY -> INR 9289.00
+
+== Real bill CSV header variants (parser fixtures in src/lib.test.ts, 21 tests passing) ==
+AWS CUR legacy:      bill/BillingPeriodStartDate, lineItem/UsageStartDate, product/ProductName,
+                     lineItem/ResourceId, lineItem/UnblendedCost, lineItem/CurrencyCode,
+                     resourceTags/user:team -> provider AWS, team/env from per-tag columns;
+                     identical hourly lines kept (timestamp ref), same-file re-import deduped.
+AWS CUR snake_case:  line_item_usage_start_date, product_product_name, line_item_unblended_cost,
+                     cost_category_team; tiny exponent amount 1.23E-4 parsed.
+GCP BigQuery export: invoice.month (YYYYMM), usage_start_time, service.description,
+                     sku.description, project.id, cost, currency, credits_total, labels JSON
+                     -> credits netted (980.50 - 120.50 = 860.00), team/env from labels.
+Azure Cost Mgmt:     Date (MM/DD/YYYY), MeterCategory, ResourceName, CostInBillingCurrency,
+                     BillingCurrency, CostCenter, Tags JSON -> provider Azure, EUR kept.
+FOCUS:               ProviderName, ChargePeriodStart, ServiceName, BilledCost, BillingCurrency, Tags JSON.
+Generic:             quoted commas/escaped quotes/embedded newlines, BOM, ;/tab delimiters,
+                     $1,240.50 and 1.240,50 amounts, exact-duplicate drop + invalid amount/date skip counts.
+
+Honest limits: credits/refund negative lines are skipped (GCP credits_total is netted);
+utilisation only as good as imported data; FX is ECB daily reference, not intraday market.

@@ -1,0 +1,54 @@
+*{box-sizing:border-box}
+body{margin:0;font-family:'Segoe UI',system-ui,sans-serif;background:linear-gradient(180deg,#e0f2fe,#f8fafc 40%);color:#0c2d48}
+.wrap{max-width:1180px;margin:auto;padding:22px}
+header{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.logo{width:58px;height:58px;border-radius:18px;display:grid;place-items:center;font-size:30px;background:#fff;color:#0284c7;box-shadow:0 8px 24px #0284c733}
+h1{margin:0;letter-spacing:.16em;color:#0369a1}
+header p{margin:2px 0;color:#47708c}
+nav{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+button{padding:9px 15px;border:1px solid #bae6fd;border-radius:999px;background:#fff;color:#0369a1;cursor:pointer;font-weight:600;transition:background .15s,transform .15s}
+button:hover:not(:disabled){background:#f0f9ff;transform:translateY(-1px)}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid #38bdf8;outline-offset:2px}
+button.on,button.primary{background:#f97316;border-color:#f97316;color:#fff}
+button.on:hover,button.primary:hover{background:#ea580c}
+button.small{padding:4px 10px;font-size:12px;flex:none}
+.ticker{margin:16px 0;padding:10px 14px;background:#0369a1;color:#e0f2fe;border-radius:12px;font-family:Consolas,monospace;font-size:13px;overflow-wrap:anywhere}
+.msg{padding:12px;background:#fff7ed;border-left:4px solid #f97316;border-radius:8px;margin-bottom:14px}
+.grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:14px}
+.stat,.card{background:#fff;border:1px solid #e0f2fe;border-radius:18px;padding:18px;margin-bottom:14px;box-shadow:0 6px 20px #0369a114}
+.stat b{font-size:34px;color:#0284c7;display:block;overflow-wrap:anywhere}
+.stat.warn b{color:#ea580c}
+.stat span,.dim{color:#5b7d94}
+.card h2{margin-top:0;color:#0369a1}
+.find{padding:10px 12px;border-left:4px solid #f59e0b;background:#fffbeb;border-radius:8px}
+.find.HIGH{border-color:#dc2626;background:#fef2f2}
+.bar{display:grid;grid-template-columns:150px 1fr 150px;gap:10px;align-items:center;margin:9px 0}
+.bar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar div{height:14px;background:#e0f2fe;border-radius:99px;overflow:hidden}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,#38bdf8,#f97316);border-radius:99px;transition:width .6s}
+.bar.forecast{opacity:.65}
+.bar.forecast i{background:repeating-linear-gradient(45deg,#38bdf8 0 8px,#bae6fd 8px 16px)}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.onboard{border:2px dashed #38bdf8;background:linear-gradient(180deg,#f0f9ff,#fff)}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:14px;list-style:none;margin:0 0 6px;padding:0}
+.steps li{background:#fff;border:1px solid #e0f2fe;border-radius:14px;padding:14px}
+.steps b{display:block;color:#0369a1;margin-bottom:6px}
+.steps span{color:#47708c;font-size:14px;line-height:1.45}
+.steps code{background:#e0f2fe;padding:1px 5px;border-radius:5px;font-size:12px}
+.empty{text-align:center;padding:36px 18px}
+.empty .actions{justify-content:center}
+.search{width:100%;padding:10px 14px;border:1px solid #bae6fd;border-radius:999px;font:inherit;margin-bottom:8px;background:#f8fcff;color:inherit}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid #e0f2fe;padding:8px 0;margin:0;overflow-wrap:anywhere}
+.badge{font-style:normal;font-size:10px;font-weight:800;letter-spacing:.08em;color:#9a3412;background:#ffedd5;border-radius:99px;padding:2px 8px;margin-left:8px;vertical-align:middle}
+footer{color:#5b7d94;margin-top:18px;font-size:13px}
+@media(max-width:640px){
+  .wrap{padding:14px}
+  .bar{grid-template-columns:92px 1fr 104px;font-size:13px}
+  h1{font-size:22px}
+  nav{margin-left:0}
+  .stat b{font-size:27px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{nav,.actions,.search,button{display:none!important}body{background:#fff}}
