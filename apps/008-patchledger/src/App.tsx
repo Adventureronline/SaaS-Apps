@@ -8,9 +8,28 @@ interface State {
   eolCache: Record<string, { at: string; cycles: L.EolCycle[] }>;
   lastImport: string;
 }
-const KEY = 'patchledger-v1';
 const blank: State = { devices: [], policy: L.DEFAULT_POLICY, snapshots: [], eolCache: {}, lastImport: '' };
-function load(): State { try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); return { ...blank, ...s, policy: { ...L.DEFAULT_POLICY, ...(s.policy || {}) } }; } catch { return blank; } }
+function sanitize(raw: unknown): State {
+  const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<State>;
+  return {
+    devices: Array.isArray(s.devices) ? s.devices : [],
+    policy: { ...L.DEFAULT_POLICY, ...(s.policy || {}) },
+    snapshots: Array.isArray(s.snapshots) ? s.snapshots : [],
+    eolCache: s.eolCache && typeof s.eolCache === 'object' ? s.eolCache : {},
+    lastImport: typeof s.lastImport === 'string' ? s.lastImport : '',
+  };
+}
+function load(): State {
+  try {
+    // Renamed from PatchLedger: adopt the legacy storage key once, then
+    // persist under the new key and drop the old copy.
+    const { raw, migrated } = L.pickStoredState(localStorage.getItem(L.STORAGE_KEY), localStorage.getItem(L.LEGACY_STORAGE_KEY));
+    const state = sanitize(raw ? JSON.parse(raw) : {});
+    if (migrated) { localStorage.setItem(L.STORAGE_KEY, JSON.stringify(state)); localStorage.removeItem(L.LEGACY_STORAGE_KEY); }
+    return state;
+  } catch { return blank; }
+}
+const SEVERITY: Record<L.State, number> = { eol: 0, overdue: 1, 'reboot-pending': 2, stale: 3, unknown: 4, 'due-soon': 5, compliant: 6, exempt: 7 };
 const STATE_LABEL: Record<L.State, string> = { compliant: '● COMPLIANT', 'due-soon': '● DUE SOON', overdue: '● OVERDUE', 'reboot-pending': '● REBOOT PENDING', stale: '● STALE', eol: '● OS END-OF-LIFE', exempt: '○ EXEMPT', unknown: '● UNKNOWN' };
 
 export default function App() {
@@ -23,34 +42,46 @@ export default function App() {
   const [msg, setMsg] = useState('');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
+  const [sort, setSort] = useState<'severity' | 'hostname' | 'age'>('severity');
   const [form, setForm] = useState<L.Device | null>(null);
   const [preview, setPreview] = useState<L.ImportPreview | null>(null);
   const [eolMsg, setEolMsg] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const backupRef = useRef<HTMLInputElement>(null);
   const now = Date.now();
-  useEffect(() => { localStorage.setItem(KEY, JSON.stringify(st)); }, [st]);
+  useEffect(() => { localStorage.setItem(L.STORAGE_KEY, JSON.stringify(st)); }, [st]);
 
-  const eolMap = useMemo(() => {
-    const m: Record<string, L.EolInfo | null> = {};
-    for (const d of st.devices) {
-      const product = L.EOL_PRODUCT[d.os];
-      const cache = product ? st.eolCache[product] : null;
-      m[d.id] = cache ? L.matchEol(d.os, d.osVersion, cache.cycles, cache.at) : null;
-    }
+  const eolMap = useMemo<L.EolMap>(() => {
+    const m: L.EolMap = {};
+    for (const d of st.devices) m[d.id] = L.resolveEol(d, st.eolCache, now);
     return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st.devices, st.eolCache]);
+  const eolUnchecked = st.devices.filter(d => eolMap[d.id] === 'unchecked' || eolMap[d.id] === 'stale-cache').length;
+  const sampleCount = st.devices.filter(d => d.sample).length;
   const stats = useMemo(() => L.fleetStats(st.devices, st.policy, now, eolMap), [st, eolMap, now]);
   const worst = L.worstOffenders(st.devices, st.policy, now, eolMap);
   const eolFetched = Object.values(st.eolCache).map(c => c.at).sort().pop();
 
+  const autoEolTried = useRef('');
+  useEffect(() => {
+    // Compliance needs the OS lifecycle check; run it automatically when the
+    // cache is missing or stale instead of silently grading without it.
+    const need = [...new Set(st.devices.map(d => L.productFor(d.os, d.osVersion)).filter(Boolean))]
+      .filter(prod => { const c = st.eolCache[prod as string]; return !c || (L.daysBetween(c.at.slice(0, 10), Date.now()) ?? 999) > L.EOL_CACHE_MAX_DAYS; }) as string[];
+    const key = need.sort().join(',');
+    if (!need.length || autoEolTried.current === key) return;
+    autoEolTried.current = key;
+    void refreshEol();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st.devices, st.eolCache]);
   async function refreshEol() {
-    const products = [...new Set(st.devices.map(d => L.EOL_PRODUCT[d.os]).filter(Boolean))] as string[];
+    const products = [...new Set(st.devices.map(d => L.productFor(d.os, d.osVersion)).filter(Boolean))] as string[];
     if (!products.length) { setEolMsg('Add devices first, then check OS lifecycle.'); return; }
     setEolMsg('Checking endoflife.date…');
     const cache = { ...st.eolCache }; const failed: string[] = [];
     for (const p of products) {
-      try { const cycles = await L.fetchEol(p as L.OS); cache[p] = { at: new Date().toISOString(), cycles }; }
+      try { const cycles = await L.fetchEolProduct(p); cache[p] = { at: new Date().toISOString(), cycles }; }
       catch { failed.push(p); }
     }
     setSt(s => ({ ...s, eolCache: cache }));
@@ -62,16 +93,16 @@ export default function App() {
     return snap;
   }
   async function alerts() {
-    const bad = st.devices.map(d => ({ d, v: L.verdict(d, st.policy, now, eolMap[d.id]) }))
+    const bad = st.devices.map(d => ({ d, v: L.verdict(d, st.policy, now, L.eolFor(eolMap, d)) }))
       .filter(x => ['overdue', 'stale', 'eol', 'reboot-pending'].includes(x.v.state)).slice(0, 20);
     if (!bad.length) { setMsg('Nothing overdue, stale, reboot-pending or EOL — no alerts needed.'); return; }
     if (Capacitor.isNativePlatform()) {
       await LocalNotifications.requestPermissions();
-      await LocalNotifications.schedule({ notifications: bad.map((x, i) => ({ id: 800 + i, title: `PatchLedger: ${x.d.hostname} ${x.v.state}`, body: x.v.why, schedule: { at: new Date(Date.now() + 60000) } })) });
+      await LocalNotifications.schedule({ notifications: bad.map((x, i) => ({ id: 800 + i, title: `FleetPatch: ${x.d.hostname} ${x.v.state}`, body: x.v.why, schedule: { at: new Date(Date.now() + 60000) } })) });
       setMsg(`${bad.length} alert(s) scheduled on this device.`);
     } else if ('Notification' in window) {
       const perm = await Notification.requestPermission();
-      if (perm === 'granted') new Notification('PatchLedger', { body: `${bad.length} device(s) overdue/stale/EOL. Worst: ${bad[0].d.hostname} — ${bad[0].v.why}` });
+      if (perm === 'granted') new Notification('FleetPatch', { body: `${bad.length} device(s) overdue/stale/EOL. Worst: ${bad[0].d.hostname} — ${bad[0].v.why}` });
       setMsg(perm === 'granted' ? 'Alert shown. On Android, alerts schedule on-device.' : 'Notifications blocked by the OS/browser.');
     } else setMsg('Notifications not available here.');
   }
@@ -94,23 +125,28 @@ export default function App() {
     setTab('board');
   }
   function saveDevice() {
-    if (!form || !form.hostname.trim()) return;
+    if (!form) return;
+    if (!form.hostname.trim()) { setMsg('Hostname is required — it is how the device is matched on import.'); return; }
+    if ((form.lastPatch && form.lastPatch > L.isoDay(Date.now() + L.DAY)) || (form.lastCheckin && form.lastCheckin > L.isoDay(Date.now() + L.DAY)))
+      setMsg('Note: a future patch/check-in date was saved — that device grades unknown until the date is fixed.');
     setSt(s => ({ ...s, devices: s.devices.some(d => d.id === form.id) ? s.devices.map(d => d.id === form.id ? form : d) : [...s.devices, form] }));
     setForm(null);
   }
   const blankDevice = (): L.Device => ({ id: L.uid(), hostname: '', serial: '', owner: '', dept: '', location: '', os: 'windows', osVersion: '', lastPatch: '', pending: null, rebootPending: false, rebootSince: '', lastCheckin: '', criticality: 'normal', ring: 'broad', patchClass: 'standard', exempt: false, exemptReason: '' });
-  const visible = st.devices.map(d => ({ d, v: L.verdict(d, st.policy, now, eolMap[d.id]) }))
-    .filter(x => (filter === 'all' || x.v.state === filter) && (x.d.hostname + x.d.owner + x.d.dept + x.d.os + x.d.osVersion).toLowerCase().includes(query.toLowerCase()))
-    .sort((a, b) => a.d.hostname.localeCompare(b.d.hostname));
+  const visible = st.devices.map(d => ({ d, v: L.verdict(d, st.policy, now, L.eolFor(eolMap, d)) }))
+    .filter(x => (filter === 'all' || x.v.state === filter) && (x.d.hostname + x.d.owner + x.d.dept + x.d.os + x.d.osVersion + x.d.location).toLowerCase().includes(query.toLowerCase()))
+    .sort((a, b) => sort === 'hostname' ? a.d.hostname.localeCompare(b.d.hostname)
+      : sort === 'age' ? (b.v.ageDays ?? -1) - (a.v.ageDays ?? -1)
+      : (SEVERITY[a.v.state] - SEVERITY[b.v.state]) || ((b.v.ageDays ?? 0) - (a.v.ageDays ?? 0)));
   const trend = st.snapshots.slice(-12);
 
   return (
     <div className="app">
       <header>
-        <div className="brand"><span className="shield">✓</span><div><h1>PATCHLEDGER</h1><p>Are 300 machines patched within policy — prove it</p></div></div>
-        <nav>
+        <div className="brand"><span className="shield">✓</span><div><h1>FLEETPATCH</h1><p>Is the fleet patched within policy — prove it</p></div></div>
+        <nav aria-label="FleetPatch sections">
           {(['board', 'fleet', 'waves', 'import', 'vault'] as const).map(t =>
-            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'board' ? 'Flight Line' : t[0].toUpperCase() + t.slice(1)}</button>)}
+            <button key={t} aria-pressed={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'board' ? 'Flight Line' : t[0].toUpperCase() + t.slice(1)}</button>)}
           <button className="cta" onClick={() => setForm(blankDevice())}>+ Device</button>
         </nav>
       </header>
@@ -121,27 +157,39 @@ export default function App() {
         {st.devices.length === 0 ? (
           <section className="empty">
             <div className="lights"><span className="dot green" /><span className="dot amber" /><span className="dot red" /></div>
-            <h2>The hangar is empty.</h2>
-            <p>Import a device CSV from Intune, Jamf or a spreadsheet — hostname, OS, last patch, last check-in — and PatchLedger grades every machine against your patch policy. No agent, no login, data stays on this device.</p>
+            <h2>The hangar is empty — let's grade your fleet.</h2>
+            <p>FleetPatch answers one question with the working shown: <b>what percent of our machines are patched within policy?</b> Missing data counts as unknown, never compliant, and stale machines stay in the denominator.</p>
+            <ol className="steps">
+              <li><b>1 · Bring your devices</b><span>Import a CSV from Intune, Jamf, Kandji or a spreadsheet (hostname, OS + version, last patch, last check-in), or add machines by hand.</span></li>
+              <li><b>2 · Set the policy</b><span>Defaults: critical patches 7d, standard security 14d, routine 30d, reboot grace 3d, stale after 14d without check-in. Change them in Waves.</span></li>
+              <li><b>3 · Chase and prove</b><span>FleetPatch flags overdue, reboot-pending, stale and OS end-of-life machines (live lifecycle check), exports a chase list per owner, and prints an auditor report stating its data source.</span></li>
+            </ol>
             <div className="row center">
               <button className="cta" onClick={() => setTab('import')}>Import device CSV</button>
-              <button onClick={() => setSt(s => ({ ...s, devices: L.samples(Date.now()) }))}>Load sample fleet</button>
+              <button onClick={() => { setSt(s => ({ ...s, devices: L.samples(Date.now()) })); setMsg('Sample fleet loaded — 18 fictional machines with dates relative to today, labelled SAMPLE. Clear them any time in Vault.'); }}>Load sample fleet</button>
               <button onClick={() => setForm(blankDevice())}>Add one device</button>
             </div>
+            <p className="dim">No agent, no login, no server — data stays on this device. The only network call is the OS lifecycle check, which sends just the OS product name to endoflife.date.</p>
           </section>
         ) : <>
+          {sampleCount > 0 && <p className="banner sample-banner">Showing {sampleCount} SAMPLE machine{sampleCount === 1 ? '' : 's'} (fictional, dates relative to today). <button onClick={() => setTab('import')}>Import your fleet</button> <button onClick={() => setSt(s => ({ ...s, devices: s.devices.filter(d => !d.sample) }))}>Clear samples</button></p>}
+          {eolUnchecked > 0 && <p className="banner warn-banner">OS lifecycle not checked (or cached data stale) for {eolUnchecked} device{eolUnchecked === 1 ? '' : 's'} — they grade <b>unknown</b>, not compliant, until end-of-life is ruled out. <button onClick={refreshEol}>Check OS end-of-life now</button></p>}
           <section className="metrics">
-            <div className="metric hero"><strong>{stats.pct}%</strong><span>compliant — {stats.compliant} of {stats.eligible} eligible{stats.exempt ? ` (${stats.exempt} exempt, separate)` : ''}</span></div>
+            <div className="metric hero"><strong>{stats.eligible ? stats.pct + '%' : '—'}</strong><span>{stats.eligible ? `within policy — ${stats.compliant} of ${stats.eligible} eligible (incl. ${stats.counts['due-soon']} due soon)` : 'no eligible devices yet'}{stats.exempt ? ` · ${stats.exempt} exempt, excluded` : ''} · {stats.total} total</span></div>
             <div className="metric red"><strong>{stats.counts.overdue + stats.counts.eol}</strong><span>overdue / OS end-of-life</span></div>
             <div className="metric amber"><strong>{stats.counts['reboot-pending'] + stats.counts.stale + stats.counts.unknown}</strong><span>reboot-pending / stale / unknown</span></div>
             <div className="metric"><strong>{stats.total}</strong><span>devices tracked{st.lastImport ? ` · imported ${st.lastImport.slice(0, 10)}` : ''}</span></div>
           </section>
+          <div className="chips" role="group" aria-label="Filter fleet by state">
+            {(Object.keys(STATE_LABEL) as L.State[]).filter(k => stats.counts[k] > 0).map(k =>
+              <button key={k} className={`chip ${k}`} onClick={() => { setFilter(k); setTab('fleet'); }}>{STATE_LABEL[k]} · {stats.counts[k]}</button>)}
+          </div>
           <p className="note">Policy: critical {st.policy.criticalDays}d · standard {st.policy.standardDays}d · routine {st.policy.routineDays}d · reboot grace {st.policy.rebootGraceDays}d · stale after {st.policy.staleDays}d without check-in. Stale and unknown stay in the denominator — missing data is never counted compliant.{L.inFreeze(st.policy, now) ? ' Inside a freeze window: overdue still counted, chase after freeze.' : ''}</p>
           <div className="row">
             <button onClick={refreshEol}>Check OS end-of-life (live)</button>
             <button onClick={() => { snapshot('manual'); setMsg('Compliance snapshot recorded with current policy.'); }}>Record snapshot</button>
             <button onClick={alerts}>Overdue alerts</button>
-            <button onClick={() => download('patchledger-chase-list.csv', L.chaseCsv(st.devices, st.policy, now, eolMap))}>Export chase list</button>
+            <button onClick={() => download('fleetpatch-chase-list.csv', L.chaseCsv(st.devices, st.policy, now, eolMap))}>Export chase list</button>
             <button onClick={() => window.print()}>Print auditor report</button>
           </div>
           {eolMsg && <p className="note">{eolMsg}</p>}
@@ -172,28 +220,35 @@ export default function App() {
 
       {tab === 'fleet' && <>
         <div className="row">
-          <input className="search" placeholder="Search hostname, owner, dept, OS…" value={query} onChange={e => setQuery(e.target.value)} />
-          <select value={filter} onChange={e => setFilter(e.target.value)}>
+          <input className="search" aria-label="Search devices" placeholder="Search hostname, owner, dept, OS, location…" value={query} onChange={e => setQuery(e.target.value)} />
+          {query && <button onClick={() => setQuery('')}>Clear</button>}
+          <select aria-label="Filter by state" value={filter} onChange={e => setFilter(e.target.value)}>
             <option value="all">All states</option>
             {Object.keys(STATE_LABEL).map(s => <option key={s} value={s}>{s}</option>)}
           </select>
+          <select aria-label="Sort devices" value={sort} onChange={e => setSort(e.target.value as typeof sort)}>
+            <option value="severity">Worst first</option>
+            <option value="age">Oldest patch first</option>
+            <option value="hostname">Hostname A–Z</option>
+          </select>
+          <span className="dim">{visible.length} of {st.devices.length} shown</span>
         </div>
         <section className="cards">
           {visible.map(({ d, v }) => (
             <article className="card" key={d.id}>
               <div className="card-head"><b className="mono">{d.hostname}</b>{d.sample && <span className="tag">SAMPLE</span>}<span className={`state ${v.state}`}>{STATE_LABEL[v.state]}</span></div>
-              <p className="dim">{d.os} {d.osVersion || 'version unknown'} · {d.owner || 'no owner'}{d.dept ? ' · ' + d.dept : ''} · ring {d.ring}</p>
+              <p className="dim">{d.os} {d.osVersion || 'version unknown'} · {d.owner || 'no owner'}{d.dept ? ' · ' + d.dept : ''}{d.location ? ' · ' + d.location : ''} · ring {d.ring} · {d.patchClass}</p>
               <dl>
                 <div><dt>Last patch</dt><dd>{d.lastPatch || 'unknown'}{v.ageDays !== null ? ` (${v.ageDays}d ago)` : ''}</dd></div>
                 <div><dt>Last check-in</dt><dd>{d.lastCheckin || 'unknown'}</dd></div>
                 <div><dt>Pending</dt><dd>{d.pending === null ? 'unknown' : d.pending}{d.rebootPending ? ' · reboot pending' : ''}</dd></div>
-                <div><dt>OS lifecycle</dt><dd>{eolMap[d.id] ? (eolMap[d.id]!.eol ? `EOL ${eolMap[d.id]!.eol} (${eolMap[d.id]!.cycle})` : `supported (${eolMap[d.id]!.cycle})`) : 'not checked / unmatched'}</dd></div>
+                <div><dt>OS lifecycle</dt><dd>{(() => { const e = eolMap[d.id]; if (e === 'unchecked') return 'not checked yet'; if (e === 'stale-cache') return 'cached data stale — recheck'; if (!e) return L.productFor(d.os, d.osVersion) ? 'version unmatched' : 'no lifecycle source'; return e.eol ? `EOL ${e.eol} (${e.cycle})` : `supported (${e.cycle})`; })()}</dd></div>
               </dl>
               <p className="why">{v.why}</p>
               <div className="row">
                 <button onClick={() => setForm({ ...d })}>Edit</button>
                 <button onClick={() => setSt(s => ({ ...s, devices: s.devices.map(x => x.id === d.id ? { ...x, lastPatch: L.isoDay(Date.now()), lastCheckin: L.isoDay(Date.now()), pending: 0, rebootPending: false, rebootSince: '' } : x) }))}>Mark patched today</button>
-                <button className="danger" onClick={() => setSt(s => ({ ...s, devices: s.devices.filter(x => x.id !== d.id) }))}>Remove</button>
+                <button className="danger" onClick={() => { if (window.confirm(`Remove ${d.hostname} from FleetPatch?`)) setSt(s => ({ ...s, devices: s.devices.filter(x => x.id !== d.id) })); }}>Remove</button>
               </div>
             </article>))}
           {visible.length === 0 && <p className="note">No devices match.</p>}
@@ -212,17 +267,17 @@ export default function App() {
         <h4>Ring strength</h4>
         {(['pilot', 'broad', 'critical'] as const).map(r => {
           const b = stats.byRing[r];
-          return <div className="bar-row" key={r}><span>{r}</span><div className="bar"><i style={{ width: (b?.pct ?? 100) + '%' }} /></div><b>{b ? b.pct + '%' : '—'}</b><span className="dim">{b ? `${b.compliant}/${b.eligible}` : 'no devices'}</span></div>;
+          return <div className="bar-row" key={r}><span>{r}</span><div className="bar"><i style={{ width: (b?.pct ?? 0) + '%' }} /></div><b>{b ? b.pct + '%' : '—'}</b><span className="dim">{b ? `${b.compliant}/${b.eligible}` : 'no devices'}</span></div>;
         })}
       </section>}
 
       {tab === 'import' && <section className="panel">
         <h3>Import device CSV</h3>
-        <p className="note">From Intune, Jamf, Kandji or a spreadsheet. Recognised columns include DeviceName/Hostname, SerialNumber, PrimaryUser/Owner, Department, OS, OSVersion, LastPatchDate, LastSync/LastCheckIn, PendingUpdates, RebootPending, Ring. Matching is hostname + serial; preview first, nothing applied until you confirm. Dates like 20/12/2026 read day-first.</p>
+        <p className="note">From Intune, Jamf, Kandji or a spreadsheet. Recognised columns include DeviceName/Hostname, SerialNumber, PrimaryUser/Owner, Department, OS, OSVersion, LastPatchDate, LastSync/LastCheckIn, PendingUpdates, RebootPending, Ring. Matching is hostname + serial; preview first, nothing applied until you confirm. Comma, semicolon and tab-delimited files work; dates like 20/12/2026 read day-first; blank fields in an update keep the existing value instead of wiping it.</p>
         <div className="row">
           <button className="cta" onClick={() => fileRef.current?.click()}>Choose CSV file</button>
           <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={e => e.target.files?.[0] && onCsv(e.target.files[0])} />
-          <button onClick={() => download('patchledger-template.csv', 'hostname,serial,owner,dept,os,osVersion,lastPatch,lastCheckin,pending,rebootPending,ring\nLT-001,ABC123,Alice,Engineering,Windows,11 25H2,2026-12-20,2026-12-25,0,no,broad\n')}>Download template</button>
+          <button onClick={() => download('fleetpatch-template.csv', L.templateCsv(Date.now()))}>Download template</button>
         </div>
         {preview && <div className="preview">
           <p><b>{preview.add.length}</b> new · <b>{preview.update.length}</b> updated · <b>{preview.skipped}</b> skipped</p>
@@ -234,27 +289,27 @@ export default function App() {
 
       {tab === 'vault' && <section className="panel">
         <h3>Vault — backup, restore, privacy</h3>
-        <p className="note">Everything lives on this device (local storage). No login, no server, no agent. PatchLedger grades imported/manual data — it cannot verify a machine itself, and reports say so. OS lifecycle checks send only the OS product name to endoflife.date.</p>
+        <p className="note">Everything lives on this device (local storage). No login, no server, no agent. FleetPatch grades imported/manual data — it cannot verify a machine itself, and reports say so. OS lifecycle checks send only the OS product name to endoflife.date.</p>
         <div className="row">
-          <button onClick={() => download('patchledger-backup.json', JSON.stringify(st, null, 2), 'application/json')}>Export JSON backup</button>
+          <button onClick={() => download('fleetpatch-backup.json', JSON.stringify(st, null, 2), 'application/json')}>Export JSON backup</button>
           <button onClick={() => backupRef.current?.click()}>Restore backup</button>
           <input ref={backupRef} type="file" accept=".json,application/json" hidden onChange={async e => {
             const f = e.target.files?.[0]; if (!f) return;
-            try { const s = JSON.parse(await f.text()); setSt({ ...blank, ...s, policy: { ...L.DEFAULT_POLICY, ...(s.policy || {}) } }); setMsg('Backup restored.'); }
-            catch { setMsg('That file is not a PatchLedger backup.'); }
+            try { const s = JSON.parse(await f.text()); if (!s || !Array.isArray(s.devices)) throw new Error('shape'); setSt(sanitize(s)); setMsg('Backup restored (PatchLedger-era backups work too).'); }
+            catch { setMsg('That file is not a FleetPatch backup.'); }
           }} />
-          <button onClick={() => download('patchledger-chase-list.csv', L.chaseCsv(st.devices, st.policy, now, eolMap))}>Chase list CSV</button>
+          <button onClick={() => download('fleetpatch-chase-list.csv', L.chaseCsv(st.devices, st.policy, now, eolMap))}>Chase list CSV</button>
         </div>
         <h4>Snapshots ({st.snapshots.length})</h4>
         <ul>{st.snapshots.slice(-8).reverse().map((s, i) => <li key={i}>{s.at.slice(0, 10)} · {s.pct}% ({s.compliant}/{s.eligible}) · {s.source} · policy {s.policy.criticalDays}/{s.policy.standardDays}/{s.policy.routineDays}d</li>)}</ul>
         <div className="row">
           <button onClick={() => setSt(s => ({ ...s, devices: s.devices.filter(d => !d.sample) }))}>Clear samples</button>
-          <button className="danger" onClick={() => { setSt(blank); setMsg('All PatchLedger data cleared from this device.'); }}>Clear everything</button>
+          <button className="danger" onClick={() => { if (window.confirm('Clear ALL FleetPatch data from this device? Export a backup first if unsure.')) { setSt(blank); setMsg('All FleetPatch data cleared from this device.'); } }}>Clear everything</button>
         </div>
-        <p className="dim">PatchLedger v0.1.0 · App #008 of the SaaS 200 campaign · local-first, no login</p>
+        <p className="dim">FleetPatch v0.2.0 (renamed from PatchLedger — on-device data migrated automatically) · App #008 of the SaaS 200 campaign · local-first, no login</p>
       </section>}
 
-      {form && <div className="overlay" role="dialog" aria-label="Device editor"><div className="sheet">
+      {form && <div className="overlay" role="dialog" aria-modal="true" aria-label="Device editor"><div className="sheet">
         <h3>{st.devices.some(d => d.id === form.id) ? 'Edit device' : 'Add device'}</h3>
         <div className="form-grid">
           <label>Hostname<input value={form.hostname} onChange={e => setForm({ ...form, hostname: e.target.value })} /></label>
@@ -281,14 +336,14 @@ export default function App() {
       </div></div>}
 
       <section className="print-report">
-        <h1>PatchLedger — Patch Compliance Report</h1>
+        <h1>FleetPatch — Patch Compliance Report</h1>
         <p>Generated {new Date(now).toLocaleString()} · Source: imported/manual device data{st.lastImport ? `, last import ${st.lastImport.slice(0, 10)}` : ''} — not agent-verified. OS lifecycle: endoflife.date{eolFetched ? ` fetched ${eolFetched.slice(0, 10)}` : ' (not fetched)'}.</p>
         <p>Policy snapshot: critical {st.policy.criticalDays}d, standard {st.policy.standardDays}d, routine {st.policy.routineDays}d, reboot grace {st.policy.rebootGraceDays}d, stale after {st.policy.staleDays}d. Stale/unknown counted in denominator; exempt excluded and listed separately.</p>
-        <h2>{stats.pct}% compliant ({stats.compliant}/{stats.eligible} eligible, {stats.exempt} exempt, {stats.total} total)</h2>
+        <h2>{stats.eligible ? stats.pct + '% within policy' : 'No eligible devices'} ({stats.compliant}/{stats.eligible} eligible incl. {stats.counts['due-soon']} due soon, {stats.exempt} exempt excluded, {stats.total} total; stale/unknown/EOL-unchecked counted in the denominator)</h2>
         <table><thead><tr><th>Hostname</th><th>Owner</th><th>OS</th><th>State</th><th>Why</th><th>Last patch</th><th>Check-in</th></tr></thead>
-          <tbody>{st.devices.map(d => { const v = L.verdict(d, st.policy, now, eolMap[d.id]); return <tr key={d.id}><td>{d.hostname}</td><td>{d.owner}</td><td>{d.os} {d.osVersion}</td><td>{v.state}</td><td>{v.why}</td><td>{d.lastPatch || 'unknown'}</td><td>{d.lastCheckin || 'unknown'}</td></tr>; })}</tbody></table>
+          <tbody>{st.devices.map(d => { const v = L.verdict(d, st.policy, now, L.eolFor(eolMap, d)); return <tr key={d.id}><td>{d.hostname}</td><td>{d.owner}</td><td>{d.os} {d.osVersion}</td><td>{v.state}</td><td>{v.why}</td><td>{d.lastPatch || 'unknown'}</td><td>{d.lastCheckin || 'unknown'}</td></tr>; })}</tbody></table>
       </section>
-      <footer>PatchLedger v0.1.0 · App #008 · local-first, no login · proves posture from your data, installs nothing</footer>
+      <footer>FleetPatch v0.2.0 · App #008 · local-first, no login · proves posture from your data, installs nothing</footer>
     </div>
   );
 }

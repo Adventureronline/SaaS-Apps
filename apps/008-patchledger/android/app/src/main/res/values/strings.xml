@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">FleetPatch</string>
+    <string name="title_activity_main">FleetPatch</string>
+    <string name="package_name">com.adventurer.fleetpatch</string>
+    <string name="custom_url_scheme">com.adventurer.fleetpatch</string>
+</resources>

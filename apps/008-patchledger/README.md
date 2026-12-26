@@ -1,16 +1,23 @@
-# PatchLedger — Patch Compliance Dashboard
+# FleetPatch — Patch Compliance Dashboard
 
 App #008 of the SaaS 200 campaign (N134). Downloadable Windows + Android app,
-local-first, no login.
+local-first, no login. **Renamed from PatchLedger to FleetPatch in v0.2.0**
+(the old name collided with the campaign's other "Ledger" apps); on-device
+data under the old storage key migrates automatically on first load, and
+PatchLedger-era JSON backups still restore.
 
 **Simple version:** 300 machines — are they patched within policy? Which are
 late, reboot-pending, or never checked in? When an auditor asks "what percent
-compliant?", PatchLedger answers with the working shown.
+compliant?", FleetPatch answers with the working shown.
 
 Distinct from RemedyQueue (#005, CVE findings): this is fleet patch posture by
 device and OS build against policy windows.
 
 ## ⬇ Download
+
+Latest published release is still the pre-rename **v0.1.0** (installers carry
+the PatchLedger name; the FleetPatch v0.2.0 source in this folder is not yet
+released):
 
 - Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/patchledger-v0.1.0/app-debug.apk)
 - Windows: [PatchLedger_0.1.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/patchledger-v0.1.0/PatchLedger_0.1.0_x64-setup.exe)
@@ -26,23 +33,44 @@ Android *Install anyway*.
   unknown, with a plain-English "why" per device. Missing data is unknown,
   never assumed compliant; stale/unknown stay in the denominator; exempt is
   separate and excluded from eligible; reboot-pending past grace and EOL OS
-  are not compliant.
+  are not compliant. A device whose OS lifecycle was never checked, whose
+  version matches no known cycle, or whose cached lifecycle data is over
+  30 days old grades **unknown**, not compliant — end-of-life must be ruled
+  out, and the check runs automatically when the cache is missing/stale.
+  Future patch/check-in dates grade unknown (data error). An empty or
+  all-exempt fleet shows "—", never a flattering 100%.
 - **Policy** — critical patches 7d, standard security 14d, routine 30d,
   reboot grace 3d, stale after 14d without check-in (all configurable).
-  Headline % compliant = compliant / eligible, also by OS, department, ring.
-- **Live OS lifecycle** — endoflife.date lookup for Windows/macOS/Ubuntu/
-  Android/iOS cycles (e.g. Windows 10 22H2 EOL 2025-10-14, Ubuntu 24.04 EOL
-  2029-05-31, checked 2026-12-25, see `docs/live-os-proof.txt`). Unmatched
-  versions stay EOL-unknown, never guessed.
+  Headline % within policy = (compliant + due-soon) / eligible, with the
+  due-soon count, exempt count and total shown next to it; also by OS,
+  department, ring.
+- **Live OS lifecycle** — endoflife.date lookup for Windows, Windows Server,
+  macOS, Ubuntu, Android, iOS/iPadOS and Debian cycles, audited live
+  2026-12-26 against the then-current versions (Windows 11 26H2 EOL
+  2028-10-10, 24H2 workstation 2026-10-13 vs Enterprise 2027-10-12 vs LTSC
+  2029-10-09, Windows 10 22H2 EOL 2025-10-14, macOS 27/26 supported, macOS 14
+  EOL 2026-09-14, Ubuntu 26.04 EOL 2031-05-29, Android 17, iOS 27; proof in
+  `docs/live-os-proof.txt`, re-runnable via `node scripts/os-proof.mjs`).
+  Edition text, build-only exports ("10.0.26100"), codenames and Android API
+  levels all map; unmatched versions stay EOL-unknown, never guessed.
 - **Import** — device CSV from Intune/Jamf/spreadsheet, tolerant headers,
-  preview-before-apply, dedupe by hostname + serial. Import timestamp/source
-  recorded; a compliance snapshot (with the policy at that moment) is stored
-  on import and on demand for trend.
+  comma/semicolon/tab delimiters, BOM-safe, preview-before-apply, dedupe by
+  hostname + serial. Versions folded into the OS column ("Windows 11 24H2")
+  are recovered, placeholder serials (N/A, unknown) are cleared, invalid
+  calendar dates are rejected, and blank fields in an update keep the
+  existing value instead of wiping it. Import timestamp/source recorded; a
+  compliance snapshot (with the policy at that moment) is stored on import
+  and on demand for trend.
 - **Waves** — pilot/broad/critical rings, wave dates, freeze windows
   (chasing pauses, counting doesn't).
-- **Outputs** — chase list CSV per owner (formula-injection neutralized),
-  printable auditor report stating policy snapshot + data source, JSON
-  backup/restore, overdue alerts (Android local notifications).
+- **Outputs** — chase list CSV sorted worst-first (formula-injection
+  neutralized, incl. leading-space tricks), printable auditor report stating
+  policy snapshot + data source + denominator rules, JSON backup/restore,
+  overdue alerts (Android local notifications).
+- **Onboarding + samples** — empty state walks through import → policy →
+  chase/prove; the sample fleet is 18 fictional machines (realistic owners,
+  locations, serials; current OS cycles plus genuinely EOL ones) with all
+  dates relative to today, so its state mix is identical whenever loaded.
 
 ## Honest limits
 
@@ -65,7 +93,7 @@ the live lifecycle source.
 pure logic in `src/lib.ts` with Vitest tests in `src/lib.test.ts`) ·
 Capacitor 7 (Android shell + local notifications) · Tauri 2 / Rust
 (Windows shell, `src-tauri/`) · GitHub Actions CI/CD
-(`.github/workflows/build-patchledger.yml`) building the APK + NSIS/MSI
+(`.github/workflows/build-patchledger.yml` — workflow file rename pending outside this folder) building the APK + NSIS/MSI
 installers attached to GitHub Releases. Local-first: records persist in
 on-device local storage, JSON backup/restore moves data PC ↔ phone, no
 account and no app server.
@@ -79,11 +107,12 @@ src/App.tsx (Flight Line board / Fleet / Waves / Import / Vault)
   -> live lookup  endoflife.date API (public, CORS-open, no key) for
                   Windows/macOS/Ubuntu/Android/iOS support cycles;
                   unmatched versions stay EOL-unknown
-  -> local storage (devices + policy snapshots) + Capacitor local
-     notifications (Android)
+  -> local storage `fleetpatch-v1` (legacy `patchledger-v1` migrated once)
+     + Capacitor local notifications (Android); Android/Tauri identity
+     `com.adventurer.fleetpatch`, Rust lib `fleetpatch_lib`
 ```
 
-PatchLedger grades imported/manual fleet data only — no agent, no vendor
+FleetPatch grades imported/manual fleet data only — no agent, no vendor
 API, no patch installation — and the printable auditor report states the
 policy snapshot and data source behind every percentage.
 Proof: `docs/live-os-proof.txt`.
