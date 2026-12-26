@@ -41,6 +41,7 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 007 | O30 | [SeatWarden](apps/007-seatwarden/) — Subscription & Software Seat Auditor | A | Released v0.1.0, checked on PC + mobile |
 | 008 | N134 | [PatchLedger](apps/008-patchledger/) — Patch Compliance Dashboard | A | Released v0.1.0, checked on PC + mobile |
 | 009 | O105 | [IntegrationPulse](apps/009-integrationpulse/) — API Integration Health Monitor | A | Released v0.1.0, checked on PC + mobile |
+| 010 | N153 | [DeadLetterDesk](apps/010-deadletterdesk/) — Webhook Failure Monitor | A | Built, installers pending release |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
