@@ -1,4 +1,27 @@
-post 200 399ms ACAO * {   "args": {},   "headers": {     "Accept": "*/*",     "Accept-Encoding": "br, gzip, deflate",     "Accept-Language": "*",     "Content-Length": "44",     "Con
-500 500 468ms ACAO * 
-429 429 63ms ACAO * 
-2026-12-26T06:36:49Z
+DeadLetterDesk live proof — 2026-12-26T15:35:18Z
+
+== app lib vs live endpoints (npx vite-node scripts/live-proof.ts) ==
+PASS echo 200 — status=200 908ms ACAO=* payload-exact=true
+PASS classify 200 — 200 success — this already landed. Do not replay.
+PASS status 503 — live=503 493ms classify=retryable risk=low
+PASS status 500 — live=500 169ms classify=retryable risk=low
+PASS status 429 — live=429 104ms classify=retryable risk=low
+PASS status 408 — live=408 237ms classify=retryable risk=low
+PASS status 422 — live=422 163ms classify=permanent risk=low
+PASS status 401 — live=401 101ms classify=permanent risk=low
+PASS status 404 — live=404 135ms classify=permanent risk=low
+PASS redirect 302 manual — live=302 classify=permanent (302 redirect — the payload was not accepted at this URL and redirects are not followed. Fix the target URL first.)
+PASS timeout unknown — err="timeout after 1s" classify=unknown risk-with-event-id=elevated risk-no-id=high
+PASS github docs vector — verifyGitHub(Hello, World!) = true
+PASS stripe fresh+rotation — fresh=true rotation=true
+PASS stripe stale+tampered rejected — stale=false (Timestamp outside 300s window — possible replay attack or clock skew.) tampered=false
+
+ALL LIVE CHECKS PASSED
+
+== server API live replay (FastAPI + httpx, httpbin) ==
+intake 201 retryable low
+live replay (via sandbox egress proxy, REPLAY_TRUST_ENV=1) 200 delivered 200 3101 ms
+second replay (must 409) 409
+timeout parcel unknown high
+unacked replay (must 409) 409
+acked live replay -> 429 endpoint: 200 ready 429 retryable

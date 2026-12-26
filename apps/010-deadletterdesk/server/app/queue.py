@@ -20,9 +20,11 @@ def get_client():
                                 decode_responses=True)
 
 
-def enqueue_replay(client, delivery_id: str, allow_local: bool = False) -> int:
+def enqueue_replay(client, delivery_id: str, allow_local: bool = False,
+                   acknowledge_duplicate_risk: bool = False) -> int:
     return client.rpush(QUEUE_KEY, json.dumps(
-        {"delivery_id": delivery_id, "allow_local": allow_local}))
+        {"delivery_id": delivery_id, "allow_local": allow_local,
+         "acknowledge_duplicate_risk": acknowledge_duplicate_risk}))
 
 
 def queue_depth(client) -> int:
@@ -30,9 +32,10 @@ def queue_depth(client) -> int:
 
 
 async def process_one(client, run_replay, timeout: int = 5) -> dict | None:
-    """Pop one job and run it. run_replay(delivery_id, allow_local) -> delivery dict."""
+    """Pop one job and run it. run_replay(delivery_id, allow_local, ack) -> dict."""
     item = client.blpop(QUEUE_KEY, timeout=timeout)
     if item is None:
         return None
     job = json.loads(item[1])
-    return await run_replay(job["delivery_id"], job.get("allow_local", False))
+    return await run_replay(job["delivery_id"], job.get("allow_local", False),
+                            job.get("acknowledge_duplicate_risk", False))

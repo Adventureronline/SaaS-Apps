@@ -31,9 +31,9 @@ describe("signatures", () => {
 });
 describe("import/guards/export", () => {
   it("JSON + CSV import, dedupe", () => {
-    expect(parseImport('[{"source":"Stripe","type":"x","url":"https://a.b/h","payload":{"id":"e1"},"status":503}]').rows[0].lastStatus).toBe(503);
+    expect(parseImport('[{"source":"Stripe","type":"x","url":"https://a.b/h","payload":{"id":"e1"},"status":503}]').rows[0]!.lastStatus).toBe(503);
     const csv = parseImport('source,eventType,targetUrl,payload,status\nStripe,x,https://a.b/h,"{""id"":1}",500');
-    expect(csv.rows[0].lastStatus).toBe(500);
+    expect(csv.rows[0]!.lastStatus).toBe(500);
     expect(dedupeKey(base({}))).toBe(dedupeKey(base({})));
   });
   it("target guard blocks metadata/credentials", () => {
@@ -45,5 +45,74 @@ describe("import/guards/export", () => {
     expect(toCsv([base({ source: "=cmd" })])).toContain("'=cmd");
     expect(backoffSec(1)).toBe(30); expect(backoffSec(10)).toBe(3600);
     expect(samples().every((s) => s.sample)).toBe(true);
+  });
+});
+
+import { relativeTime, normalizeDeliveries, findIdempotencyKey, isLocalTarget, failedAttempts } from "./lib";
+describe("advance pass", () => {
+  it("classify 408/425 retryable, 3xx permanent, reset retryable", () => {
+    expect(classify({ lastStatus: 408, lastError: "" }).kind).toBe("retryable");
+    expect(classify({ lastStatus: 425, lastError: "" }).kind).toBe("retryable");
+    expect(classify({ lastStatus: 302, lastError: "" }).kind).toBe("permanent");
+    expect(classify({ lastStatus: 302, lastError: "" }).why).toMatch(/redirect/);
+    expect(classify({ lastStatus: null, lastError: "socket hang up" }).kind).toBe("retryable");
+    expect(classify({ lastStatus: null, lastError: "connection timeout" }).kind).toBe("unknown");
+  });
+  it("dedupe id from delivery headers and numeric payload id", () => {
+    expect(findIdempotencyKey({ headers: { "X-GitHub-Delivery": "abc-123" }, payload: "{}" })).toBe("abc-123");
+    expect(findIdempotencyKey({ headers: { "X-Shopify-Webhook-Id": "w-1" }, payload: "{}" })).toBe("w-1");
+    expect(findIdempotencyKey({ headers: {}, payload: '{"id":6123456789012}' })).toBe("6123456789012");
+    expect(duplicateRisk(base({ lastStatus: null, lastError: "timeout", headers: { "X-GitHub-Delivery": "d1" }, payload: "{}" })).level).toBe("elevated");
+  });
+  it("stripe rotation: any v1 matches", async () => {
+    const good = "c89214b5b5da833daed6f0b8c5bb6bd58cea9022bd80ccc78230f3942d632925";
+    const h = `t=1700000000,v1=${"0".repeat(64)},v1=${good}`;
+    expect((await verifyStripe('{"id":"evt_1"}', h, "whsec_test", 1700000100)).ok).toBe(true);
+    const h2 = `t=1700000000,v1=${good},v1=${"0".repeat(64)}`;
+    expect((await verifyStripe('{"id":"evt_1"}', h2, "whsec_test", 1700000100)).ok).toBe(true);
+  });
+  it("guards: metadata variants blocked, local detection", () => {
+    expect(guardTarget("http://100.100.100.200/")).toMatch(/blocked/);
+    expect(guardTarget("http://[fd00:ec2::254]/")).toMatch(/blocked/);
+    expect(guardTarget("http://[::ffff:169.254.169.254]/")).toMatch(/blocked/);
+    expect(guardTarget("http://0.0.0.0:8000/")).toMatch(/blocked/);
+    expect(isLocalTarget("http://[::1]:9000/hook")).toBe(true);
+    expect(isLocalTarget("http://printer.local/hook")).toBe(true);
+    expect(isLocalTarget("https://httpbin.org/post")).toBe(false);
+  });
+  it("import junk rows and bad status do not crash", () => {
+    expect(parseImport("[null, 42]").error).toMatch(/no delivery/);
+    expect(parseImport('[{"url":"https://a.b/h","payload":"{}","status":9999}]').rows[0]!.lastStatus).toBeNull();
+    expect(parseImport("source,status\nStripe,abc").rows[0]!.lastStatus).toBeNull();
+    expect(parseImport('[{"url":"https://a.b/h","payload":"{}","headers":{"X-N":7}}]').rows[0]!.headers!["X-N"]).toBe("7");
+  });
+  it("samples are realistic, relative, and cover every stamp", () => {
+    const now = Date.parse("2026-12-26T15:00:00Z");
+    const s = samples(now);
+    expect(s.length).toBe(6);
+    expect(s.every((x) => x.sample)).toBe(true);
+    // relative: newest minutes old, oldest hours — never all 'now'
+    const ages = s.map((x) => (now - Date.parse(x.createdAt)) / 60000);
+    expect(Math.min(...ages)).toBeLessThan(10);
+    expect(Math.max(...ages)).toBeGreaterThan(120);
+    expect(new Set(s.map((x) => classify(x).kind))).toEqual(new Set(["retryable", "unknown", "permanent"]));
+    expect(s.some((x) => duplicateRisk(x).level === "high" && x.state !== "delivered")).toBe(true);
+    expect(s.some((x) => duplicateRisk(x).level === "elevated")).toBe(true);
+    expect(s.some((x) => x.state === "delivered")).toBe(true);
+    expect(s.every((x) => x.attempts.length >= 1)).toBe(true);
+    expect(s[0]!.payload).toContain("payment_intent.succeeded");
+  });
+  it("relativeTime, normalize, failedAttempts", () => {
+    const now = Date.parse("2026-12-26T15:00:00Z");
+    expect(relativeTime("2026-12-26T14:55:00Z", now)).toBe("5m ago");
+    expect(relativeTime("2026-12-26T12:00:00Z", now)).toBe("3h ago");
+    expect(normalizeDeliveries("junk")).toEqual([]);
+    expect(normalizeDeliveries([{ targetUrl: "https://a.b", payload: "{}", state: "bogus", lastStatus: 9999 }])[0].state).toBe("inbox");
+    expect(normalizeDeliveries([{ targetUrl: "https://a.b", payload: "{}", lastStatus: 9999 }])[0].lastStatus).toBeNull();
+    expect(failedAttempts(base({ attempts: [
+      { at: "x", status: 503, latencyMs: 1, note: "" },
+      { at: "x", status: 200, latencyMs: 1, note: "" },
+      { at: "x", status: null, latencyMs: 1, note: "" },
+    ] }))).toBe(2);
   });
 });

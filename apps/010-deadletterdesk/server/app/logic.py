@@ -27,6 +27,9 @@ class BlockedUrl(ValueError):
 def classify(last_status: int | None, last_error: str = "") -> dict:
     """retryable vs permanent vs unknown — timeout is never 'failed'."""
     e = (last_error or "").lower()
+    if last_status in (408, 425):
+        return {"kind": "retryable",
+                "why": f"{last_status} {'request timeout' if last_status == 408 else 'too early'} — receiver asked for a later retry, it did not refuse the payload."}
     if last_status == 429:
         return {"kind": "retryable",
                 "why": "429 rate-limited — receiver answered and asked you to slow down. Safe to retry after a pause."}
@@ -36,30 +39,38 @@ def classify(last_status: int | None, last_error: str = "") -> dict:
     if last_status is not None and last_status >= 400:
         return {"kind": "permanent",
                 "why": f"{last_status} client error — replaying unchanged will almost certainly fail identically. Fix payload/auth/URL first."}
+    if last_status is not None and 300 <= last_status < 400:
+        return {"kind": "permanent",
+                "why": f"{last_status} redirect — the payload was not accepted at this URL and redirects are not followed. Fix the target URL first."}
     if last_status is not None and 200 <= last_status < 300:
         return {"kind": "permanent", "why": f"{last_status} success — this already landed. Do not replay."}
-    if re.search(r"timeout|timed out|abort", e):
+    if re.search(r"timeout|timed out|etimedout|abort", e):
         return {"kind": "unknown",
                 "why": "Timeout — receiver may have processed it and answered too slowly. Never relabel this 'failed'."}
-    if re.search(r"network|dns|fetch|connection|econn", e):
+    if re.search(r"network|dns|fetch|connection|econn|socket|name_not_resolved|unreachable", e):
         return {"kind": "retryable",
                 "why": "Network error before an answer — likely never arrived, but not proven."}
     return {"kind": "unknown",
             "why": "No status and no clear error — outcome unknown. Treat as possibly delivered."}
 
 
+DEDUPE_HEADER = re.compile(
+    r"idempotency|x-github-delivery|x-shopify-webhook-id|svix-id|webhook-id|x-request-id", re.I)
+
+
 def find_idempotency_key(headers: dict, payload: str) -> str | None:
     for k, v in (headers or {}).items():
-        if "idempotency" in k.lower() and v:
+        if DEDUPE_HEADER.search(k) and v:
             return str(v)
     try:
         obj = json.loads(payload)
     except (ValueError, TypeError):
         return None
     if isinstance(obj, dict):
-        for k in ("idempotency_key", "idempotencyKey", "event_id", "id"):
-            if isinstance(obj.get(k), str) and obj[k]:
-                return obj[k]
+        for k in ("idempotency_key", "idempotencyKey", "event_id", "delivery_id", "id"):
+            v = obj.get(k)
+            if (isinstance(v, str) and v) or isinstance(v, (int, float)):
+                return str(v)
     return None
 
 
@@ -73,9 +84,9 @@ def duplicate_risk(state: str, last_status: int | None, last_error: str,
     if kind == "unknown":
         if key:
             return {"level": "elevated", "idempotency_key": key,
-                    "why": f"Outcome unknown, but idempotency key {key} is present — a correct receiver dedupes on it."}
+                    "why": f"Outcome unknown, but a dedupe id ({key}) is present — a correct receiver dedupes on it."}
         return {"level": "high", "idempotency_key": None,
-                "why": "Outcome unknown and no idempotency key found — receiver may already have processed this. Replay can double-charge/double-ship."}
+                "why": "Outcome unknown and no idempotency/delivery id found — receiver may already have processed this. Replay can double-charge/double-ship."}
     if kind == "permanent":
         return {"level": "low", "idempotency_key": key,
                 "why": "Receiver refused it; duplicate risk low, but replay unchanged will fail again."}
@@ -99,36 +110,43 @@ def _hmac_hex(secret: str, msg: str) -> str:
 
 def verify_github(payload: str, signature_header: str, secret: str) -> dict:
     expected = "sha256=" + _hmac_hex(secret, payload)
-    ok = hmac.compare_digest(expected, (signature_header or "").strip())
+    ok = bool(secret) and hmac.compare_digest(
+        expected, (signature_header or "").strip().lower())
     return {"ok": ok, "provider": "github",
             "why": "Signature valid." if ok else "Signature does not match payload + secret."}
 
 
 def verify_stripe(payload: str, signature_header: str, secret: str,
                   now_sec: int | None = None, tolerance_sec: int = 300) -> dict:
-    parts = {}
+    t, v1s = 0, []
     for piece in (signature_header or "").split(","):
         if "=" in piece:
             k, v = piece.strip().split("=", 1)
-            parts[k] = v
-    try:
-        t = int(parts.get("t", ""))
-    except ValueError:
-        t = 0
-    if not t or not parts.get("v1"):
+            if k == "t" and not t:
+                try:
+                    t = int(v)
+                except ValueError:
+                    t = 0
+            elif k == "v1" and v:
+                v1s.append(v)
+    if not t or not v1s:
         return {"ok": False, "provider": "stripe", "why": "Header missing t= or v1=."}
     now = int(time.time()) if now_sec is None else now_sec
     if abs(now - t) > tolerance_sec:
         return {"ok": False, "provider": "stripe",
                 "why": f"Timestamp outside {tolerance_sec}s window — possible replay attack or clock skew."}
     expected = _hmac_hex(secret, f"{t}.{payload}")
-    ok = hmac.compare_digest(expected, parts["v1"])
+    # Several v1 values appear during secret rotation — any match is valid.
+    ok = any(hmac.compare_digest(expected, v.lower()) for v in v1s)
     return {"ok": ok, "provider": "stripe",
             "why": "Signature valid and timestamp fresh." if ok
                    else "Signature does not match payload + secret."}
 
 
 def _ip_blocked(ip, allow_local: bool) -> str | None:
+    embedded = getattr(ip, "ipv4_mapped", None) or getattr(ip, "sixtofour", None)
+    if embedded is not None:
+        return _ip_blocked(embedded, allow_local)
     if str(ip) in METADATA_IPS or ip.is_link_local:
         return "metadata/link-local blocked"
     if ip.is_multicast or ip.is_reserved or ip.is_unspecified:

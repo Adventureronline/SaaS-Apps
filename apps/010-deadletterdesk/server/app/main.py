@@ -24,19 +24,19 @@ from .replay import run_replay
 
 
 class DeliveryIn(BaseModel):
-    source: str = "import"
-    event_type: str = "webhook"
-    target_url: str
+    source: str = Field(default="import", max_length=120)
+    event_type: str = Field(default="webhook", max_length=200)
+    target_url: str = Field(max_length=2048)
     payload: Any  # exact string preferred; objects are JSON-encoded compactly
     headers: dict[str, str] = Field(default_factory=dict)
-    last_status: int | None = None
-    last_error: str = ""
+    last_status: int | None = Field(default=None, ge=100, le=599)
+    last_error: str = Field(default="", max_length=2000)
 
 
 class VerifyIn(BaseModel):
     provider: str = Field(pattern="^(stripe|github)$")
-    signature_header: str
-    secret: str  # per-request only: never stored, logged, or echoed back
+    signature_header: str = Field(max_length=4096)
+    secret: str = Field(min_length=1, max_length=512)  # per-request only: never stored, logged, or echoed back
 
 
 class ReplayIn(BaseModel):
@@ -97,6 +97,10 @@ def create_app(db_path: str | None = None,
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
         payload = body.payload if isinstance(body.payload, str) else json.dumps(
             body.payload, separators=(",", ":"))
+        if len(payload) > 262_144:
+            raise HTTPException(status_code=413, detail="payload over 256 KiB limit")
+        if len(body.headers) > 64:
+            raise HTTPException(status_code=422, detail="too many headers (max 64)")
         delivery, created = db.create_delivery(
             db_path, source=body.source, event_type=body.event_type,
             target_url=body.target_url, payload=payload, headers=body.headers,
@@ -105,6 +109,9 @@ def create_app(db_path: str | None = None,
 
     @app.get("/deliveries")
     def list_all(state: str | None = None) -> dict:
+        if state is not None and state not in (
+                "inbox", "ready", "delivered", "dead-letter", "discarded"):
+            raise HTTPException(status_code=422, detail=f"unknown state: {state}")
         return {"deliveries": db.list_deliveries(db_path, state)}
 
     @app.get("/deliveries/{delivery_id}")
@@ -124,15 +131,19 @@ def create_app(db_path: str | None = None,
     async def replay(delivery_id: str, body: ReplayIn) -> dict:
         delivery = _get_or_404(delivery_id)
         _guard_replay(delivery, body)
-        updated = await run_replay(db_path, delivery_id, allow_local=body.allow_local,
-                                   transport=transport)
+        try:
+            updated = await run_replay(db_path, delivery_id, allow_local=body.allow_local,
+                                       transport=transport)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"delivery": updated}
 
     @app.post("/deliveries/{delivery_id}/replay/queue", status_code=202)
     def replay_queued(delivery_id: str, body: ReplayIn) -> dict:
         delivery = _get_or_404(delivery_id)
         _guard_replay(delivery, body)
-        depth = enqueue_replay(_queue(), delivery_id, allow_local=body.allow_local)
+        depth = enqueue_replay(_queue(), delivery_id, allow_local=body.allow_local,
+                               acknowledge_duplicate_risk=body.acknowledge_duplicate_risk)
         return {"queued": True, "delivery_id": delivery_id, "queue_depth": depth}
 
     @app.get("/queue")

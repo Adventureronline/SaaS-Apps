@@ -188,7 +188,7 @@ def test_replay_failure_records_attempt(env):
     delivery_id = intake(client, target_url="https://example.com/fail500").json()["delivery"]["id"]
     r = client.post(f"/deliveries/{delivery_id}/replay", json={})
     d = r.json()["delivery"]
-    assert d["state"] == "inbox" and d["last_status"] == 500
+    assert d["state"] == "ready" and d["last_status"] == 500
     assert d["attempts"][-1]["status"] == 500
 
 
@@ -230,10 +230,112 @@ def test_queue_enqueue_and_worker_process(env):
         sent.append(request)
         return httpx.Response(200, text="ok")
 
-    async def run(did, allow_local):
+    async def run(did, allow_local, ack=False):
         return await run_replay(db_file, did, allow_local=allow_local,
                                 transport=httpx.MockTransport(handler))
 
     result = asyncio.run(process_one(fake, run, timeout=1))
     assert result["state"] == "delivered"
     assert queue_depth(fake) == 0
+
+
+# --- advance pass -------------------------------------------------------------
+
+def test_classify_408_425_3xx_and_dedupe_ids():
+    assert classify(408)["kind"] == "retryable"
+    assert classify(425)["kind"] == "retryable"
+    assert classify(302)["kind"] == "permanent"
+    assert "redirect" in classify(302)["why"]
+    assert classify(None, "socket hang up")["kind"] == "retryable"
+    # GitHub/Shopify delivery headers and numeric payload ids count as dedupe ids
+    assert duplicate_risk("inbox", None, "timeout",
+                          {"X-GitHub-Delivery": "d-1"}, "{}")["level"] == "elevated"
+    assert duplicate_risk("inbox", None, "timeout", {},
+                          '{"id":6123456789012}')["level"] == "elevated"
+
+
+def test_stripe_secret_rotation_any_v1(env):
+    client, _, _ = env
+    payload = '{"id":"evt_1","amount":4999}'
+    delivery_id = intake(client).json()["delivery"]["id"]
+    t = int(time.time())
+    good = _hmac("whsec_rot", f"{t}.{payload}")
+    r = client.post(f"/deliveries/{delivery_id}/verify", json={
+        "provider": "stripe", "secret": "whsec_rot",
+        "signature_header": f"t={t},v1={'0' * 64},v1={good}"})
+    assert r.json()["ok"] is True
+    empty = client.post(f"/deliveries/{delivery_id}/verify", json={
+        "provider": "stripe", "secret": "", "signature_header": f"t={t},v1={good}"})
+    assert empty.status_code == 422
+
+
+def test_intake_validation(env):
+    client, _, _ = env
+    assert intake(client, last_status=999).status_code == 422
+    assert intake(client, payload="x" * 300_000).status_code == 413
+    assert client.get("/deliveries?state=bogus").status_code == 422
+    assert client.get("/deliveries?state=inbox").status_code == 200
+
+
+def test_ssrf_ipv4_mapped():
+    with pytest.raises(BlockedUrl):
+        validate_url("http://[::ffff:169.254.169.254]/latest")
+    with pytest.raises(BlockedUrl):
+        validate_url("http://[::ffff:127.0.0.1]:8000/admin")
+    assert validate_url("http://[::ffff:127.0.0.1]:9000/hook", allow_local=True)
+
+
+def test_dead_letter_counts_replays_not_intake(env):
+    client, db_file, _ = env
+    delivery_id = intake(client, target_url="https://example.com/fail500").json()["delivery"]["id"]
+    for i in range(4):
+        d = client.post(f"/deliveries/{delivery_id}/replay", json={}).json()["delivery"]
+        assert d["state"] == "ready", f"replay {i + 1} should not shelf yet"
+    d = client.post(f"/deliveries/{delivery_id}/replay", json={}).json()["delivery"]
+    assert d["state"] == "dead-letter"
+    assert d["last_error"] == ""  # status present clears stale error
+
+
+def test_claim_blocks_double_send(env):
+    client, db_file, _ = env
+    delivery_id = intake(client).json()["delivery"]["id"]
+    assert db.claim_delivery(db_file, delivery_id) is True
+    assert db.claim_delivery(db_file, delivery_id) is False
+    # API replay while claimed -> 409, nothing sent
+    assert client.post(f"/deliveries/{delivery_id}/replay", json={}).status_code == 409
+    db.release_claim(db_file, delivery_id)
+    assert client.post(f"/deliveries/{delivery_id}/replay", json={}).status_code == 200
+
+
+def test_worker_rechecks_delivered_and_risk(env):
+    import app.worker as worker
+    client, db_file, sent = env
+    # high-risk timeout parcel: worker must refuse without ack in the job
+    r = intake(client, source="GitHub", event_type="push",
+               payload='{"ref":"refs/heads/main"}',
+               last_status=None, last_error="timeout after 10s")
+    did = r.json()["delivery"]["id"]
+    orig = worker.db.db_path
+    worker.db.db_path = lambda: db_file
+    try:
+        with pytest.raises(RuntimeError, match="DOUBLE-FRANK"):
+            asyncio.run(worker._run(did, False, False))
+        # deliver it via API with ack, then a stale queued job must skip
+        assert client.post(f"/deliveries/{did}/replay",
+                           json={"acknowledge_duplicate_risk": True}).status_code == 200
+        with pytest.raises(RuntimeError, match="already delivered"):
+            asyncio.run(worker._run(did, False, True))
+    finally:
+        worker.db.db_path = orig
+
+
+def test_replay_ignores_proxy_env(env, monkeypatch):
+    # Bare IPv6 NO_PROXY entries crash httpx client init when trust_env is on,
+    # and an env proxy would bypass the SSRF DNS guard. Replay must ignore both.
+    monkeypatch.setenv("NO_PROXY", "localhost,::1,[::1]")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    client, _, sent = env
+    delivery_id = intake(client).json()["delivery"]["id"]
+    r = client.post(f"/deliveries/{delivery_id}/replay", json={})
+    assert r.status_code == 200 and r.json()["delivery"]["state"] == "delivered"
+    assert len(sent) == 1
