@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { blankEntry, daysUntil, entryFromRow, isValidHfId, licenceClass, lintModel,
-  nextId, parseCsv, parseHfModel, parseIdList, reviewAgenda, riskTier, samples, toCsv } from './lib';
+import { blankEntry, daysUntil, entryFromRow, isHighRiskUse, isValidHfId, isValidISODate, licenceClass,
+  lintModel, nextId, normalizeEntry, parseCsv, parseHfModel, parseIdList, reviewAgenda, reviewText,
+  riskTier, samples, toCsv, todayISO } from './lib';
 
 const m = (patch: Partial<ReturnType<typeof blankEntry>>) => ({ ...blankEntry(), id: 'MDL-001', name: 'X', ...patch });
 
@@ -91,11 +92,121 @@ describe('CSV round-trip', () => {
   });
 });
 describe('samples + ids', () => {
-  it('samples are labelled and lint catches S1/S3', () => {
-    const s = samples('2026-12-24');
-    expect(s.every(x => x.sample)).toBe(true);
-    expect(lintModel(s[0], s, '2026-12-24').length).toBeGreaterThan(3);
-    expect(lintModel(s[1], s, '2026-12-24')).toEqual([]);
-    expect(nextId(s)).toBe('MDL-004');
+  it('samples are labelled, realistic, relative-dated; clean one has no flags', () => {
+    const s = samples('2026-12-26');
+    expect(s).toHaveLength(8);
+    expect(s.every(x => x.sample && x.notes.includes('SAMPLE'))).toBe(true);
+    expect(s.every(x => x.downloads === null)).toBe(true); // no stale counts
+    expect(lintModel(s[0], s, '2026-12-26')).toEqual([]);
+    const rules = (i: number) => lintModel(s[i], s, '2026-12-26').map(f => f.rule);
+    expect(rules(2)).toEqual(expect.arrayContaining(['no-owner', 'unapproved-sensitive-data', 'review-overdue', 'unpinned-version']));
+    expect(rules(3)).toContain('licence-restrictive');       // OpenRAIL
+    expect(rules(4)).toContain('licence-restrictive');       // Llama community licence
+    expect(rules(5)).toEqual(expect.arrayContaining(['review-overdue', 'stale-upstream']));
+    expect(rules(6)).toEqual(expect.arrayContaining(['unapproved-sensitive-data', 'licence-restrictive'])); // proprietary API
+    expect(rules(7)).toEqual(expect.arrayContaining(['high-risk-no-oversight', 'licence-restrictive']));
+    // review dates move with "today", never hard-coded stale
+    expect(samples('2027-06-01')[2].reviewDate).toBe('2027-05-18');
+    expect(nextId(s)).toBe('MDL-001'); // sample ids do not consume register numbers
+    expect(nextId([m({ id: 'MDL-009' })])).toBe('MDL-010');
+  });
+});
+describe('audit regressions', () => {
+  it('rejects impossible dates; local todayISO', () => {
+    expect(isValidISODate('2026-02-30')).toBe(false);
+    expect(isValidISODate('2028-02-29')).toBe(true);
+    expect(daysUntil('2026-02-30', '2026-01-01')).toBeNull();
+    expect(reviewText({ reviewDate: '2026-13-01' }, '2026-12-26')).toBe('invalid review date');
+    expect(todayISO(new Date(2026, 11, 26, 23, 59))).toBe('2026-12-26');
+  });
+  it('licence: proprietary/llama restrictive, unrecognised unknown, cc-by permissive', () => {
+    expect(licenceClass('proprietary')).toBe('restrictive');
+    expect(licenceClass('llama3.1')).toBe('restrictive');
+    expect(licenceClass('openrail++')).toBe('restrictive');
+    expect(licenceClass('cc-by-4.0')).toBe('permissive');
+    expect(licenceClass('cc-by-sa-4.0')).toBe('restrictive');
+    expect(licenceClass('some-custom-terms')).toBe('unknown');
+    expect(licenceClass('custom')).toBe('unknown');
+  });
+  it('high-risk use catches healthcare / candidate screening, not plain support', () => {
+    expect(isHighRiskUse('Healthcare triage assistant')).toBe(true);
+    expect(isHighRiskUse('Candidate screening for roles')).toBe(true);
+    expect(isHighRiskUse('Customer support replies')).toBe(false);
+  });
+  it('lint: invalid review date, unverified imported approval, no purpose', () => {
+    const e = m({ owner: 'T', purpose: '', approvalStatus: 'approved', approver: 'Board',
+      approvalVerified: false, licence: 'mit', version: '1', reviewDate: 'next spring', deployment: 'api' });
+    expect(lintModel(e, [e], '2026-12-26').map(f => f.rule))
+      .toEqual(expect.arrayContaining(['review-date-invalid', 'approval-unverified', 'no-purpose']));
+  });
+  it('duplicate needs hfId or name+provider; rejected ignored', () => {
+    const a = m({ id: 'MDL-001', name: 'Bot', provider: '', owner: 'T', licence: 'mit', version: '1', reviewDate: '2027-06-01', deployment: 'api', purpose: 'x' });
+    const b = m({ id: 'MDL-002', name: 'Bot', provider: '' });
+    expect(lintModel(a, [a, b], '2026-12-26').map(f => f.rule)).not.toContain('duplicate');
+  });
+  it('CSV round-trip keeps downloads/likes/sample/approvalVerified', () => {
+    const e = m({ name: 'Embedder', downloads: 1234567, likes: 42, sample: true,
+      approvalStatus: 'approved', approver: 'Board', approvalVerified: false, licence: 'mit' });
+    const back = entryFromRow(parseCsv(toCsv([e]))[0]);
+    expect(back?.downloads).toBe(1234567); expect(back?.likes).toBe(42);
+    expect(back?.sample).toBe(true); expect(back?.approvalVerified).toBe(false);
+  });
+  it('imported approval defaults to unverified; formula with leading space neutralized', () => {
+    const e = entryFromRow({ name: 'X', approvalstatus: 'approved', approver: 'Someone' });
+    expect(e?.approvalVerified).toBe(false);
+    expect(toCsv([m({ name: ' =cmd' })])).toContain("' =cmd");
+    expect(parseCsv('\uFEFFname,owner\nBot,Team')[0].name).toBe('Bot');
+  });
+  it('parseIdList dedupes case-insensitively and skips datasets/spaces URLs', () => {
+    expect(parseIdList('Org/Model\norg/model\nhttps://huggingface.co/datasets/org/data\nhttps://huggingface.co/spaces/org/app'))
+      .toEqual(['Org/Model']);
+    expect(isValidHfId('org/model..x')).toBe(false);
+    expect(isValidHfId('org/model-')).toBe(false);
+  });
+  it('parseHfModel handles licence arrays and bad numbers', () => {
+    expect(parseHfModel({ id: 'a/b', cardData: { license: ['mit', 'apache-2.0'] } })?.licence).toBe('mit, apache-2.0');
+    expect(parseHfModel({ id: 'a/b', downloads: -5, likes: 'many' })).toMatchObject({ downloads: null, likes: null });
+    expect(parseHfModel({ id: 'a/b', gated: 'manual' })?.gated).toBe(true);
+  });
+  it('normalizeEntry coerces junk safely and rejects nameless rows', () => {
+    const e = normalizeEntry({ name: 'Bot', dataSensitivity: 'TOP-SECRET', autonomy: 7,
+      approvalStatus: 'maybe', downloads: 'lots', history: 'nope', sample: 'yes' });
+    expect(e).toMatchObject({ dataSensitivity: 'internal', autonomy: 'supervised',
+      approvalStatus: 'proposed', downloads: null, history: [] });
+    expect(e?.sample).toBeUndefined();
+    expect(normalizeEntry({ owner: 'T' })).toBeNull();
+    expect(normalizeEntry(null)).toBeNull();
+    expect(riskTier(e!)).toBe('low');
+  });
+});
+describe('live lookup input + licence honesty', () => {
+  it('normalizeLookupInput accepts IDs and URLs users actually paste', async () => {
+    const { normalizeLookupInput } = await import('./lib');
+    expect(normalizeLookupInput('Qwen/Qwen3-8B')).toBe('Qwen/Qwen3-8B');
+    expect(normalizeLookupInput('https://huggingface.co/Qwen/Qwen2.5-7B-Instruct')).toBe('Qwen/Qwen2.5-7B-Instruct');
+    expect(normalizeLookupInput('https://hf.co/openai/whisper-large-v3')).toBe('openai/whisper-large-v3');
+    expect(normalizeLookupInput('meta-llama/Llama-3.1-8B-Instruct/')).toBe('meta-llama/Llama-3.1-8B-Instruct');
+    expect(normalizeLookupInput('gpt2')).toBe('gpt2');
+    expect(normalizeLookupInput('llama 3.1 8b')).toBe('');
+    expect(normalizeLookupInput('https://huggingface.co/datasets/squad')).toBe('');
+  });
+  it("licence 'other' surfaces license_name (FLUX.1-dev shape)", () => {
+    const meta = parseHfModel({ id: 'black-forest-labs/FLUX.1-dev', gated: 'manual',
+      downloads: 235614, downloadsAllTime: 9000000,
+      cardData: { license: 'other', license_name: 'flux-1-dev-non-commercial-license' },
+      tags: ['license:other'] });
+    expect(meta?.licence).toBe('flux-1-dev-non-commercial-license');
+    expect(licenceClass(meta!.licence)).toBe('restrictive');
+    expect(meta?.downloadsAllTime).toBe(9000000);
+    expect(meta?.gated).toBe(true);
+  });
+});
+describe('hf api url', () => {
+  it('requests downloadsAllTime via expand and encodes segments', async () => {
+    const { hfApiUrl } = await import('./lib');
+    const u = hfApiUrl('Qwen/Qwen2.5-7B-Instruct');
+    expect(u).toContain('/api/models/Qwen/Qwen2.5-7B-Instruct?');
+    expect(u).toContain('expand[]=downloadsAllTime');
+    expect(u).toContain('expand[]=cardData');
   });
 });

@@ -8,6 +8,9 @@ RenewWatch = certificates expiring. VersionDusk = APIs dying.
 WaiverLedger = human permissions expiring. **ModelDocket = AI models nobody
 is governing.**
 
+![ModelDocket specimen cabinet with labelled samples](docs/screenshots/modeldocket-desktop.png)
+![ModelDocket on mobile](docs/screenshots/modeldocket-mobile.png)
+
 ## Download & install
 
 **Direct downloads (v0.1.0, no sign-in needed):**
@@ -20,61 +23,113 @@ Release page: https://github.com/Adventureronline/SaaS-Apps/releases/tag/modeldo
 Installers are unsigned (free-only campaign): Windows SmartScreen →
 *More info → Run anyway*; Android → allow "install unknown apps".
 
+> The source in this folder is ahead of the v0.1.0 installers (deep audit
+> 2026-12-26: realistic labelled samples, lookup/input fixes, lint parity in
+> the companion API). The installers above are still v0.1.0 until the next
+> release is built.
+
+## How it works (the whole job)
+
+1. **Catalogue** each AI model you use — live Hugging Face lookup, a manual
+   card, bulk ID paste, or CSV/JSON import with dry-run preview.
+2. **Name an owner**, what it is for, who approved it, and a review date.
+3. **Work the Review tab** — governance warnings, worst first.
+
+New here? Load the **labelled samples**: 8 cards with real model names,
+Hugging Face IDs, licences and upstream dates (checked 2026-12-26) but
+invented owners/purposes/approvals and review dates relative to today, so
+the demo never goes stale. They are banner-labelled SAMPLE and clear in one
+click; sample cards carry no download counts rather than stale ones.
+
 ## Features
 
 - **Specimen cabinet:** every model a catalogue card — provider, pinned
-  version, owner, purpose, data sensitivity (4-notch gauge), autonomy,
-  approval seal (approved/conditional/proposed/retired), licence, deployment,
-  review date with exact countdown, history log.
-- **Live Hugging Face lookup (real input):** paste a model ID, get its real
-  public licence, downloads, likes, last-modified and task from
-  `huggingface.co/api/models/{id}` — no key, no token — and pre-fill the card.
-  Bulk mode: paste a list of IDs/URLs, preview, catalogue. Gated/missing
-  models return an honest error; nothing is invented.
-- **Governance lint:** no owner, unapproved model touching confidential+
-  data, overdue review, unknown/restrictive licence (e.g. non-commercial),
-  high-risk use (hiring/credit/health/biometrics) without documented human
-  oversight, unpinned version, stale upstream, duplicates. Review agenda
-  ordered by severity.
+  version, owner, purpose, data sensitivity (5-notch gauge), autonomy,
+  approval wax seal (approved/conditional/proposed/rejected/retired),
+  licence, deployment, review date with exact countdown, upstream date,
+  history log. Register summary strip: catalogued / need review / overdue /
+  unowned.
+- **Live Hugging Face lookup (real input):** paste a model ID or a
+  huggingface.co / hf.co URL and get its real public licence (including the
+  named licence behind `license: other`, e.g. FLUX.1-dev's non-commercial
+  licence), downloads (trailing 30 days, as the Hub API counts them —
+  automated pulls included — plus all-time), likes, last-modified, task and
+  gated status from `huggingface.co/api/models/{id}` — no key, no token.
+  Bulk mode: paste a list of IDs/URLs (max 25 per run, stated), preview,
+  catalogue; duplicates already in the cabinet are skipped and counted.
+  Unknown/private models return an honest error; nothing is invented.
+- **Governance lint:** no owner, no purpose, unapproved model touching
+  confidential/personal/sensitive data, approved with no approver or with an
+  unverified imported approval, missing/invalid/overdue review date,
+  unknown/unrecognised or restrictive licence (non-commercial, OpenRAIL,
+  Llama/Gemma community terms, proprietary, copyleft…), high-risk use
+  (hiring/candidate screening, credit, health, biometrics…) without
+  documented human oversight, unpinned version, stale upstream, duplicates,
+  unknown deployment. Review agenda ordered by severity.
 - **Risk tier badge:** use-case × data sensitivity × autonomy heuristic —
   labelled as such, **not a compliance score or legal advice**.
 - **Import/export:** CSV/JSON import with dry-run preview (imported approvals
-  recorded as not verified), CSV export (formula-injection neutralized), JSON
-  backup/restore, printable model dossier + full inventory.
+  recorded as *not verified* until you tick verification on the card), CSV
+  export (formula-injection neutralized, downloads/likes/sample flags
+  round-trip), JSON backup/restore (validated, confirms before replacing),
+  printable model dossier + full inventory.
 - **Review alerts** 30/14/7/1 days before review dates (Android local
-  notifications, web fallback), opt-in labelled samples, no login.
+  notifications, web fallback while open), opt-in labelled samples, no login.
+  Approving a card requires your name set in the Vault — an approval always
+  has a named approver.
 
 ## Live proof
 
 `docs/live-hf-proof.txt` (reproduce: `node scripts/hf-proof.mjs`), checked
-2026-12-24: `sentence-transformers/all-MiniLM-L6-v2` licence apache-2.0,
-137,589,996 downloads; `openai-community/gpt2` mit, 27,135,813 downloads;
-`facebook/bart-large-cnn` mit. CORS reflects the app origin, so lookup works
-inside the downloaded Windows/Android app. Unknown model → HTTP 401, shown
-honestly in-app.
+2026-12-26: **17/17 real models** returned live public metadata, including
+popular (`Qwen/Qwen3-8B` apache-2.0, 4,575,613 downloads/30d;
+`deepseek-ai/DeepSeek-R1` mit, 2,408,056; `openai/whisper-large-v3`
+apache-2.0, 2,973,995; `sentence-transformers/all-MiniLM-L6-v2` apache-2.0,
+135,492,131/30d and 4,474,653,248 all-time; legacy single-segment `gpt2`
+mit, 26,549,700), gated-but-public (`meta-llama/Llama-3.1-8B-Instruct`
+llama3.1, gated=manual, 3,319,167; `google/gemma-3-4b-it` gemma;
+`black-forest-labs/FLUX.1-dev` flux-1-dev-non-commercial-license, 235,614),
+restrictive (`stabilityai/stable-diffusion-xl-base-1.0` openrail++,
+4,985,420) and a case-variant ID. Two unknown IDs returned HTTP 401 and are
+shown honestly in-app. CORS reflects the app origin, so lookup works inside
+the downloaded Windows/Android app. Download counts move daily — the proof
+file is a dated snapshot, and the app always fetches live.
 
 ## Honest limits
 
 - Public Hugging Face metadata only; ModelDocket cannot see a company's
-  private deployments or API-provider models — register those manually.
+  private deployments or API-provider models — register those manually
+  (the GPT-4o sample card shows how).
+- A licence name from the Hub is a pointer, not legal advice: read the
+  actual terms, especially for restrictive/community licences. Unrecognised
+  licence names are flagged unknown, never assumed permissive.
 - Lint and risk tiers are review prompts, not verdicts. A clean lint means
   "no configured rules triggered", not "acceptable risk".
-- No identity verification: approval is a record, not an e-signature.
+- No identity verification: approval is a record with a named approver, not
+  an e-signature.
 - Data lives on-device; move PC ↔ phone via JSON backup/restore.
+- The companion API and Postgres schema below are optional stack pieces:
+  the app does not call them.
 
 ## Develop
 
 ```bash
 npm install
-npm test        # vitest
+npm test        # vitest — 27 tests
 npm run build   # tsc + vite
 node scripts/hf-proof.mjs
+cd server && pip install -r requirements-dev.txt && python -m pytest -q  # 12 tests, HF mocked
 ```
 
 ## Stack
+
 React + TypeScript + Vite · Capacitor (Android) · Tauri/Rust (Windows) ·
-**Python + FastAPI companion API:** `server/` (Hugging Face metadata proxy,
-governance-lint endpoint, Dockerfile; `server/tests/` pytest, HF mocked) ·
-**PostgreSQL:** `db/schema.postgres.sql`, pgvector-ready for semantic model
-search. Run API: `cd server && pip install -r requirements.txt &&
-uvicorn app.main:app --reload` or `docker build -t modeldocket-api server`.
+**Python + FastAPI companion API:** `server/` (Hugging Face metadata proxy
+with the same licence handling, governance-lint endpoint mirroring the app's
+rules and severities, Dockerfile with non-root user + healthcheck;
+`server/tests/` pytest). Run API: `cd server && pip install -r
+requirements.txt && uvicorn app.main:app --reload` or
+`docker build -t modeldocket-api server` ·
+**PostgreSQL:** `db/schema.postgres.sql` — reference schema mirroring the
+register fields, pgvector-ready for semantic model search; nothing connects
+to it yet.

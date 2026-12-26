@@ -1,17 +1,76 @@
-ModelDocket live HF proof — 2026-12-24T12:11:11.903Z
+ModelDocket live HF proof — 2026-12-26T15:40:12.891Z
+downloads = trailing 30 days (Hub API field); downloadsAllTime shown separately
 
 sentence-transformers/all-MiniLM-L6-v2  HTTP 200  ACAO=https://localhost
-  licence=apache-2.0 downloads=137589996 likes=5970
+  licence=apache-2.0 downloads30d=135492131 downloadsAllTime=4474653248 likes=5981
   pipeline=sentence-similarity library=sentence-transformers lastModified=2026-06-01T06:29:13.000Z gated=false
 
-openai-community/gpt2  HTTP 200  ACAO=https://localhost
-  licence=mit downloads=27135813 likes=3811
-  pipeline=text-generation library=transformers lastModified=2024-02-19T10:57:45.000Z gated=false
+openai/whisper-large-v3  HTTP 200  ACAO=https://localhost
+  licence=apache-2.0 downloads30d=2973995 downloadsAllTime=158086568 likes=6590
+  pipeline=automatic-speech-recognition library=transformers lastModified=2024-08-12T10:20:10.000Z gated=false
+
+Qwen/Qwen3-8B  HTTP 200  ACAO=https://localhost
+  licence=apache-2.0 downloads30d=4575613 downloadsAllTime=145733949 likes=1592
+  pipeline=text-generation library=transformers lastModified=2025-07-26T03:49:13.000Z gated=false
+
+Qwen/Qwen2.5-7B-Instruct  HTTP 200  ACAO=https://localhost
+  licence=apache-2.0 downloads30d=4796913 downloadsAllTime=202537776 likes=1629
+  pipeline=text-generation library=transformers lastModified=2025-01-12T02:10:10.000Z gated=false
+
+deepseek-ai/DeepSeek-R1  HTTP 200  ACAO=https://localhost
+  licence=mit downloads30d=2408056 downloadsAllTime=54689811 likes=13741
+  pipeline=text-generation library=transformers lastModified=2025-03-27T04:01:59.000Z gated=false
+
+microsoft/phi-4  HTTP 200  ACAO=https://localhost
+  licence=mit downloads30d=284739 downloadsAllTime=15301972 likes=2343
+  pipeline=text-generation library=transformers lastModified=2026-07-14T14:22:25.000Z gated=false
+
+mistralai/Mistral-7B-Instruct-v0.3  HTTP 200  ACAO=https://localhost
+  licence=apache-2.0 downloads30d=1415575 downloadsAllTime=51942862 likes=2897
+  pipeline=- library=vllm lastModified=2025-12-03T12:13:48.000Z gated=false
+
+BAAI/bge-large-en-v1.5  HTTP 200  ACAO=https://localhost
+  licence=mit downloads30d=10137245 downloadsAllTime=200800613 likes=710
+  pipeline=feature-extraction library=sentence-transformers lastModified=2024-02-21T02:51:44.000Z gated=false
 
 facebook/bart-large-cnn  HTTP 200  ACAO=https://localhost
-  licence=mit downloads=989967 likes=1657
+  licence=mit downloads30d=982336 downloadsAllTime=152265934 likes=1659
   pipeline=summarization library=transformers lastModified=2024-02-13T18:02:05.000Z gated=false
 
-meta-llama/Llama-3.1-8B  HTTP 200 (gated/missing handled honestly in-app)
+google-bert/bert-base-uncased  HTTP 200  ACAO=https://localhost
+  licence=apache-2.0 downloads30d=28001650 downloadsAllTime=3338823955 likes=2853
+  pipeline=fill-mask library=transformers lastModified=2024-02-19T11:06:12.000Z gated=false
 
-nope/not-a-real-model-xyz  HTTP 401 (gated/missing handled honestly in-app)
+gpt2  HTTP 200  ACAO=https://localhost
+  licence=mit downloads30d=26549700 downloadsAllTime=1015428109 likes=3814
+  pipeline=text-generation library=transformers lastModified=2024-02-19T10:57:45.000Z gated=false
+
+openai-community/gpt2  HTTP 200  ACAO=https://localhost
+  licence=mit downloads30d=26549700 downloadsAllTime=1015428109 likes=3814
+  pipeline=text-generation library=transformers lastModified=2024-02-19T10:57:45.000Z gated=false
+
+stabilityai/stable-diffusion-xl-base-1.0  HTTP 200  ACAO=https://localhost
+  licence=openrail++ downloads30d=4985420 downloadsAllTime=139340367 likes=8499
+  pipeline=text-to-image library=diffusers lastModified=2023-10-30T16:03:47.000Z gated=false
+
+meta-llama/Llama-3.1-8B-Instruct  HTTP 200  ACAO=https://localhost
+  licence=llama3.1 downloads30d=3319167 downloadsAllTime=199124983 likes=8536
+  pipeline=text-generation library=transformers lastModified=2024-09-25T17:00:57.000Z gated=manual
+
+google/gemma-3-4b-it  HTTP 200  ACAO=https://localhost
+  licence=gemma downloads30d=692781 downloadsAllTime=29491503 likes=1820
+  pipeline=image-text-to-text library=transformers lastModified=2025-03-21T20:20:53.000Z gated=manual
+
+black-forest-labs/FLUX.1-dev  HTTP 200  ACAO=https://localhost
+  licence=flux-1-dev-non-commercial-license downloads30d=235614 downloadsAllTime=35090212 likes=16385
+  pipeline=text-to-image library=diffusers lastModified=2026-11-19T14:41:01.000Z gated=auto
+
+SENTENCE-TRANSFORMERS/ALL-MINILM-L6-V2  HTTP 200  ACAO=https://localhost
+  licence=apache-2.0 downloads30d=135492131 downloadsAllTime=4474653248 likes=5981
+  pipeline=sentence-similarity library=sentence-transformers lastModified=2026-06-01T06:29:13.000Z gated=false
+
+nope/not-a-real-model-xyz  HTTP 401 (unknown/private/gated-without-access: honest error in-app, nothing invented)
+
+someuser/does-not-exist-12345  HTTP 401 (unknown/private/gated-without-access: honest error in-app, nothing invented)
+
+17/17 real models returned live public metadata.

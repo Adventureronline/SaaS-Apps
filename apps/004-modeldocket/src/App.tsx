@@ -1,18 +1,32 @@
 import { useEffect, useMemo, useState } from 'react';
 import { blankEntry, daysUntil, entryFromRow, hfApiUrl, hfUrl, isValidHfId, licenceClass,
-  lintModel, nextId, parseCsv, parseHfModel, parseIdList, reviewAgenda, reviewText,
-  riskTier, samples, toCsv, todayISO, type ApprovalStatus, type HfMeta, type ModelEntry } from './lib';
+  lintModel, nextId, normalizeEntry, normalizeLookupInput, parseCsv, parseHfModel, parseIdList, reviewAgenda, reviewText,
+  riskTier, samples, TIER_ORDER, toCsv, todayISO, type ApprovalStatus, type HfMeta, type ModelEntry } from './lib';
 
 const LS_ITEMS = 'modeldocket.items.v1';
 const LS_SETTINGS = 'modeldocket.settings.v1';
 type Tab = 'cabinet' | 'review' | 'lookup' | 'import' | 'vault';
 
+const IS_DEMO = new URLSearchParams(location.search).has('demo');
+/** Give every entry a unique id (imports/restores can collide). */
+function uniqueIds(list: ModelEntry[]): ModelEntry[] {
+  const seen = new Set<string>(); const out: ModelEntry[] = [];
+  for (const m of list) {
+    const id = m.id && !seen.has(m.id) ? m.id : nextId(out);
+    seen.add(id); out.push(id === m.id ? m : { ...m, id });
+  }
+  return out;
+}
 function loadItems(): ModelEntry[] {
   try {
     const raw = localStorage.getItem(LS_ITEMS);
-    if (raw) return JSON.parse(raw);
-  } catch { /* ignore */ }
-  if (new URLSearchParams(location.search).has('demo')) return samples();
+    if (raw) {
+      const data = JSON.parse(raw);
+      if (Array.isArray(data))
+        return uniqueIds(data.map(d => normalizeEntry(d)).filter(Boolean) as ModelEntry[]);
+    }
+  } catch { /* corrupted storage falls through to empty/demo */ }
+  if (IS_DEMO) return samples();
   return [];
 }
 const fmtNum = (n: number | null) => n === null ? '—' : n.toLocaleString('en-US');
@@ -23,9 +37,16 @@ const download = (name: string, text: string, type = 'text/plain') => {
 };
 
 async function fetchHf(id: string): Promise<HfMeta> {
-  const res = await fetch(hfApiUrl(id));
-  if (res.status === 404 || res.status === 401)
-    throw new Error(`"${id}" not found or gated/private on Hugging Face (HTTP ${res.status}). Check the exact model ID — nothing was invented.`);
+  let res: Response;
+  try {
+    res = await fetch(hfApiUrl(id), { signal: AbortSignal.timeout(15000) });
+  } catch {
+    throw new Error('Could not reach Hugging Face (offline or timed out). Your register still works — try the lookup again when connected.');
+  }
+  if (res.status === 404 || res.status === 401 || res.status === 403)
+    throw new Error(`"${id}" not found, gated, or private on Hugging Face (HTTP ${res.status}). Check the exact model ID — nothing was invented.`);
+  if (res.status === 429)
+    throw new Error('Hugging Face is rate-limiting lookups right now (HTTP 429). Wait a minute and try again.');
   if (!res.ok) throw new Error(`Hugging Face lookup failed (HTTP ${res.status}).`);
   const meta = parseHfModel(await res.json());
   if (!meta) throw new Error('Unexpected response from Hugging Face.');
@@ -34,9 +55,10 @@ async function fetchHf(id: string): Promise<HfMeta> {
 const entryFromHf = (meta: HfMeta): ModelEntry => ({
   ...blankEntry(), name: meta.hfId.split('/').pop() || meta.hfId, provider: meta.provider,
   hfId: meta.hfId, licence: meta.licence, sourceUrl: hfUrl(meta.hfId),
-  lastModified: meta.lastModified, downloads: meta.downloads, likes: meta.likes,
+  lastModified: meta.lastModified, downloads: meta.downloads,
+  downloadsAllTime: meta.downloadsAllTime, likes: meta.likes,
   pipelineTag: meta.pipelineTag,
-  purpose: meta.pipelineTag ? `Task: ${meta.pipelineTag}` : '',
+  notes: 'Pre-filled from live Hugging Face metadata. Add owner, purpose, approval and a review date before relying on this card.',
   history: [{ at: new Date().toISOString(), actor: 'lookup', action: `Pre-filled from live Hugging Face metadata${meta.gated ? ' (gated model)' : ''}` }],
 });
 
@@ -53,7 +75,8 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [stamp, setStamp] = useState('');
 
-  useEffect(() => { localStorage.setItem(LS_ITEMS, JSON.stringify(items)); }, [items]);
+  useEffect(() => { try { localStorage.setItem(LS_ITEMS, JSON.stringify(items)); } catch { /* quota: export a backup */ } }, [items]);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 4500); return () => clearTimeout(t); }, [toast]);
   useEffect(() => { localStorage.setItem(LS_SETTINGS, JSON.stringify({ actor, notify })); }, [actor, notify]);
   useEffect(() => { if (notify) void scheduleAlerts(items); }, [notify, items]);
 
@@ -61,9 +84,9 @@ export default function App() {
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return items.filter(m => (statusFilter === 'all' || m.approvalStatus === statusFilter) &&
-      (!q || [m.id, m.name, m.provider, m.owner, m.hfId, m.purpose].join(' ').toLowerCase().includes(q)))
+      (!q || [m.id, m.name, m.provider, m.owner, m.hfId, m.purpose, m.licence, m.approvalStatus, m.approver].join(' ').toLowerCase().includes(q)))
       .sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name)
-        : sort === 'tier' ? 'critical high moderate low'.indexOf(riskTier(a)) - 'critical high moderate low'.indexOf(riskTier(b))
+        : sort === 'tier' ? TIER_ORDER[riskTier(a)] - TIER_ORDER[riskTier(b)]
         : (a.reviewDate || '9999').localeCompare(b.reviewDate || '9999'));
   }, [items, query, statusFilter, sort]);
 
@@ -86,6 +109,14 @@ export default function App() {
     if (action.startsWith('Approved')) { setStamp(m.id); setTimeout(() => setStamp(''), 1600); }
     setToast(`${action}: ${m.name}`);
   };
+  const approve = (m: ModelEntry) => {
+    if (!actor.trim()) { setToast('Set your name in the Vault first — an approval needs a named approver.'); setTab('vault'); return; }
+    act(m, 'Approved', { approvalStatus: 'approved', approver: actor.trim(), approvalVerified: true });
+  };
+  const sampleCount = items.filter(m => m.sample).length;
+  const overdue = items.filter(m => m.reviewDate && (daysUntil(m.reviewDate) ?? 0) < 0 &&
+    m.approvalStatus !== 'retired' && m.approvalStatus !== 'rejected').length;
+  const unowned = items.filter(m => !m.owner.trim() && m.approvalStatus !== 'retired').length;
 
   return (
     <div className="app">
@@ -95,7 +126,7 @@ export default function App() {
         </div>
         <nav className="tabs">
           {(['cabinet', 'review', 'lookup', 'import', 'vault'] as Tab[]).map(t =>
-            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
+            <button key={t} aria-pressed={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
               {t === 'cabinet' ? 'Cabinet' : t === 'review' ? `Review (${agenda.length})` : t[0].toUpperCase() + t.slice(1)}
             </button>)}
         </nav>
@@ -107,6 +138,20 @@ export default function App() {
 
       {tab === 'cabinet' && (
         <main>
+          {items.length > 0 && (
+            <div className="stats" aria-label="Register summary">
+              <span><strong>{items.length}</strong> catalogued</span>
+              <span><strong>{agenda.length}</strong> need review</span>
+              <span className={overdue ? 'bad' : ''}><strong>{overdue}</strong> review overdue</span>
+              <span className={unowned ? 'bad' : ''}><strong>{unowned}</strong> unowned</span>
+            </div>
+          )}
+          {sampleCount > 0 && (
+            <div className="sample-banner">
+              <span><strong>{sampleCount} labelled SAMPLE card{sampleCount > 1 ? 's' : ''}</strong> — real model names and licences, invented owners/approvals/review dates. Explore freely; they are not your register.</span>
+              <button onClick={() => setItems(prev => prev.filter(m => !m.sample))}>Clear samples</button>
+            </div>
+          )}
           <div className="toolbar">
             <div className="chips">
               {(['all', 'proposed', 'approved', 'conditional', 'rejected', 'retired'] as const).map(s =>
@@ -121,13 +166,24 @@ export default function App() {
           </div>
           {items.length === 0 ? (
             <div className="empty">
-              <h2>The cabinet is empty</h2>
-              <p>Start with a live lookup — paste a Hugging Face model ID and ModelDocket pulls its real licence, downloads and last-updated date — or import a register.</p>
+              <h2>The cabinet is empty — here is the whole job</h2>
+              <ol className="steps">
+                <li><strong>Catalogue</strong> each AI model you use: live Hugging Face lookup, manual card, or import.</li>
+                <li><strong>Name an owner</strong>, what it is for, who approved it, and a review date.</li>
+                <li><strong>Work the Review tab</strong> — ModelDocket flags unowned, unapproved, overdue and risky-licence cards, worst first.</li>
+              </ol>
               <div className="row">
                 <button className="primary" onClick={() => setTab('lookup')}>Live model lookup</button>
+                <button onClick={() => setEditing(blankEntry())}>Register manually</button>
                 <button onClick={() => setTab('import')}>Import register</button>
                 <button onClick={() => setItems(samples())}>Load labelled samples</button>
               </div>
+              <p className="muted">Local-first: no login, nothing leaves this device except the optional Hugging Face lookup you trigger.</p>
+            </div>
+          ) : visible.length === 0 ? (
+            <div className="empty"><h2>No cards match</h2>
+              <p>Nothing in the cabinet matches that search/filter.</p>
+              <div className="row"><button onClick={() => { setQuery(''); setStatusFilter('all'); }}>Clear search &amp; filter</button></div>
             </div>
           ) : (
             <div className="grid">
@@ -147,23 +203,29 @@ export default function App() {
                       <div><dt>Data</dt><dd>{m.dataSensitivity} · {m.autonomy}</dd></div>
                       <div><dt>Licence</dt><dd className={licenceClass(m.licence) !== 'permissive' ? 'bad' : ''}>{m.licence}</dd></div>
                       <div><dt>Review</dt><dd>{m.reviewDate || '—'} <span className="muted">({reviewText(m)})</span></dd></div>
-                      {m.downloads !== null && <div><dt>HF downloads</dt><dd>{fmtNum(m.downloads)}</dd></div>}
+                      {m.downloads !== null && <div><dt>Downloads · 30d</dt><dd>{fmtNum(m.downloads)}</dd></div>}
+                      {m.lastModified && <div><dt>Upstream</dt><dd>{m.lastModified.slice(0, 10)}</dd></div>}
                     </dl>
                     {flags.length > 0 && <p className="lint">⚑ {flags.length} warning{flags.length>1?'s':''} · {flags[0].message}</p>}
+                    {m.approvalVerified === false && (m.approvalStatus === 'approved' || m.approvalStatus === 'conditional') &&
+                      <p className="unverified">Approval imported — not verified</p>}
                     <div className="gauge" title={`Data sensitivity: ${m.dataSensitivity}`}>
                       <span>Sensitivity</span>
-                      {[0,1,2,3].map(i => <i key={i} className={i < ['public','internal','confidential','personal','sensitive'].indexOf(m.dataSensitivity) ? 'on' : ''} />)}
+                      {[0,1,2,3,4].map(i => <i key={i} className={i <= ['public','internal','confidential','personal','sensitive'].indexOf(m.dataSensitivity) ? 'on' : ''} />)}
                       <em>{m.dataSensitivity}</em>
                     </div>
-                    <div className="row">
-                      <button onClick={() => setEditing(m)}>Open card</button>
-                      <button onClick={() => setDossier(m)}>Dossier</button>
-                      {m.approvalStatus === 'proposed' &&
-                        <button className="approve" onClick={() => act(m, 'Approved', { approvalStatus: 'approved', approver: actor || m.approver })}>Approve</button>}
-                    </div>
-                    <div className={`seal seal-${stamp === m.id ? 'approved' : m.approvalStatus} ${stamp === m.id ? 'stamp-in' : ''}`}
-                      style={{ transform: `rotate(${(m.id.split('').reduce((a,c)=>a+c.charCodeAt(0),0)%13)-6}deg)` }}>
-                      {stamp === m.id ? 'APPROVED' : m.approvalStatus.toUpperCase()}
+                    <div className="card-foot">
+                      <div className="row">
+                        <button onClick={() => setEditing(m)}>Open card</button>
+                        <button onClick={() => setDossier(m)}>Dossier</button>
+                        {m.approvalStatus === 'proposed' &&
+                          <button className="approve" onClick={() => approve(m)}>Approve</button>}
+                      </div>
+                      <div className={`seal seal-${stamp === m.id ? 'approved' : m.approvalStatus} ${stamp === m.id ? 'stamp-in' : ''}`}
+                        style={{ transform: `rotate(${(m.id.split('').reduce((a,c)=>a+c.charCodeAt(0),0)%13)-6}deg)` }}
+                        aria-label={`Approval status: ${m.approvalStatus}`}>
+                        {stamp === m.id ? 'APPROVED' : m.approvalStatus.toUpperCase()}
+                      </div>
                     </div>
                   </article>
                 );
@@ -180,12 +242,12 @@ export default function App() {
           {agenda.length === 0 ? <div className="empty"><h2>No configured rules triggered</h2><p>That is not the same as “acceptable risk” — it means the lint found nothing to flag.</p></div> :
             agenda.map(({ model: m, flags }) => (
               <article key={m.id} className="agenda-row">
-                <div><strong>{m.id} — {m.name}</strong> <span className={`grade grade-${riskTier(m)}`}>{riskTier(m)}</span>
+                <div><strong>{m.id} — {m.name}</strong>{m.sample && <span className="sample">SAMPLE</span>} <span className={`grade grade-${riskTier(m)}`}>{riskTier(m)}</span>
                   <ul>{flags.map(f => <li key={f.rule}><span className={`sev sev-${f.severity}`}>{f.severity}</span> {f.message}</li>)}</ul>
                 </div>
                 <div className="row">
                   <button onClick={() => setEditing(m)}>Fix</button>
-                  <button onClick={() => act(m, 'Retired', { approvalStatus: 'retired' })}>Retire</button>
+                  <button onClick={() => { if (confirm(`Retire ${m.name}? It stays in the register, marked retired.`)) act(m, 'Retired', { approvalStatus: 'retired' }); }}>Retire</button>
                 </div>
               </article>
             ))}
@@ -193,11 +255,14 @@ export default function App() {
       )}
 
       {tab === 'lookup' && <Lookup onUse={e => setEditing(e)} onBulk={entries => {
+        const fresh = entries.filter(e => !items.some(x => x.hfId && x.hfId.toLowerCase() === e.hfId.toLowerCase()));
         setItems(prev => { const out = [...prev];
-          for (const e of entries) if (!out.some(x => x.hfId && x.hfId.toLowerCase() === e.hfId.toLowerCase()))
+          for (const e of fresh) if (!out.some(x => x.hfId && x.hfId.toLowerCase() === e.hfId.toLowerCase()))
             out.push({ ...e, id: nextId(out) });
           return out; });
-        setToast(`Catalogued ${entries.length} model(s) from live lookup`); setTab('cabinet');
+        const skipped = entries.length - fresh.length;
+        setToast(`Catalogued ${fresh.length} model(s) from live lookup${skipped ? ` · ${skipped} already in the cabinet, skipped` : ''}`);
+        setTab('cabinet');
       }} />}
 
       {tab === 'import' && <Import onImport={entries => {
@@ -211,25 +276,32 @@ export default function App() {
         <main className="vault">
           <h2 className="page-title">Vault</h2>
           <section><h3>Your name (recorded as actor)</h3>
-            <input value={actor} onChange={e => setActor(e.target.value)} placeholder="e.g. A. Rahman, AI Governance" /></section>
+            <input value={actor} onChange={e => setActor(e.target.value)} placeholder="e.g. A. Rahman, AI Governance" />
+            <p className="muted">Used as the named approver when you approve a card, and recorded in each card's history. It is a record, not a signature.</p></section>
           <section><h3>Review alerts</h3>
             <label className="row"><input type="checkbox" checked={notify} onChange={e => setNotify(e.target.checked)} />
               Notify 30/14/7/1 days before a review date (Android local notifications; web fallback while open)</label></section>
           <section><h3>Export</h3><div className="row">
-            <button onClick={() => download('modeldocket-register.csv', toCsv(items), 'text/csv')}>CSV register</button>
-            <button onClick={() => download('modeldocket-backup.json', JSON.stringify(items, null, 2), 'application/json')}>JSON backup</button>
+            <button disabled={!items.length} onClick={() => download('modeldocket-register.csv', toCsv(items), 'text/csv')}>CSV register</button>
+            <button disabled={!items.length} onClick={() => download('modeldocket-backup.json', JSON.stringify(items, null, 2), 'application/json')}>JSON backup</button>
             <button onClick={() => window.print()}>Print full inventory</button>
           </div></section>
           <section><h3>Restore</h3>
             <input type="file" accept=".json" onChange={async e => {
               const f = e.target.files?.[0]; if (!f) return;
               try { const data = JSON.parse(await f.text());
-                if (Array.isArray(data)) { setItems(data); setToast(`Restored ${data.length} entries`); }
+                if (!Array.isArray(data)) throw new Error('not an array');
+                const entries = uniqueIds(data.map((d: any) => normalizeEntry(d)).filter(Boolean) as ModelEntry[]);
+                if (!entries.length) throw new Error('no entries');
+                if (confirm(`Restore ${entries.length} entries? This replaces the ${items.length} currently on this device.`)) {
+                  setItems(entries); setToast(`Restored ${entries.length} entries`);
+                }
               } catch { setToast('That file is not a ModelDocket JSON backup.'); }
+              e.target.value = '';
             }} /></section>
           <section><h3>Samples &amp; danger zone</h3><div className="row">
             <button onClick={() => setItems(prev => [...prev.filter(m => !m.sample), ...samples()])}>Load labelled samples</button>
-            <button onClick={() => setItems(prev => prev.filter(m => !m.sample))}>Clear samples</button>
+            <button disabled={!sampleCount} onClick={() => setItems(prev => prev.filter(m => !m.sample))}>Clear samples ({sampleCount})</button>
             <button className="danger" onClick={() => { if (confirm('Delete ALL entries on this device?')) setItems([]); }}>Delete everything</button>
           </div></section>
           <section><h3>Privacy</h3>
@@ -240,22 +312,22 @@ export default function App() {
         </main>
       )}
 
-      {editing && <Editor entry={editing} onClose={() => setEditing(null)} onSave={save}
+      {editing && <Editor entry={editing} all={items} onClose={() => setEditing(null)} onSave={save}
         onDelete={id => { setItems(prev => prev.filter(m => m.id !== id)); setEditing(null); }} />}
       {dossier && (
         <div className="overlay" onClick={() => setDossier(null)}>
           <div className="dossier" onClick={e => e.stopPropagation()}>
             <div className="row spread"><h2>{dossier.id} — {dossier.name}</h2><button onClick={() => setDossier(null)}>Close</button></div>
-            <p className="muted">Model dossier · generated {todayISO()} · heuristic tier {riskTier(dossier)} · not legal/compliance advice</p>
+            <p className="muted">Model dossier · generated {todayISO()} · heuristic tier {riskTier(dossier)} · not legal/compliance advice{dossier.sample ? ' · SAMPLE scenario, not a real register entry' : ''}</p>
             <dl className="dossier-dl">
               {[['Provider', dossier.provider], ['Version', dossier.version], ['Hugging Face ID', dossier.hfId],
                 ['Owner', dossier.owner], ['Purpose', dossier.purpose], ['Data sensitivity', dossier.dataSensitivity],
                 ['Autonomy', dossier.autonomy], ['Human oversight', dossier.humanOversight],
-                ['Approval', `${dossier.approvalStatus}${dossier.approver ? ' by ' + dossier.approver : ''}`],
+                ['Approval', `${dossier.approvalStatus}${dossier.approver ? ' by ' + dossier.approver : ''}${dossier.approvalVerified === false ? ' (imported, not verified)' : ''}`],
                 ['Licence', dossier.licence], ['Deployment', dossier.deployment],
                 ['Review date', `${dossier.reviewDate} (${reviewText(dossier)})`],
                 ['Source', dossier.sourceUrl], ['Upstream last modified', dossier.lastModified],
-                ['Downloads / likes', `${fmtNum(dossier.downloads)} / ${fmtNum(dossier.likes)}`],
+                ['Downloads (30 days / all time) / likes', `${fmtNum(dossier.downloads)} / ${fmtNum(dossier.downloadsAllTime ?? null)} / ${fmtNum(dossier.likes)}`],
                 ['Notes', dossier.notes]].map(([k, v]) =>
                 <div key={k}><dt>{k}</dt><dd>{v || '—'}</dd></div>)}
             </dl>
@@ -268,7 +340,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <footer>ModelDocket v0.1.0 · App #004 of the SaaS 200 campaign · local-first, no login</footer>
+      <footer>ModelDocket · App #004 of the SaaS 200 campaign · local-first, no login · risk tiers are a heuristic, not a compliance score</footer>
     </div>
   );
 }
@@ -282,12 +354,17 @@ function Lookup({ onUse, onBulk }: { onUse: (e: ModelEntry) => void; onBulk: (e:
   const [error, setError] = useState('');
   const run = async () => {
     setError(''); setMeta(null);
-    if (!isValidHfId(id)) { setError('That does not look like a Hugging Face model ID (expected owner/model-name).'); return; }
-    setBusy(true);
-    try { setMeta(await fetchHf(id.trim())); } catch (e: any) { setError(e.message); } finally { setBusy(false); }
+    const normalized = normalizeLookupInput(id);
+    if (!normalized || !isValidHfId(normalized)) {
+      setError('That does not look like a Hugging Face model ID or URL (expected owner/model-name, e.g. Qwen/Qwen3-8B).'); return;
+    }
+    setId(normalized); setBusy(true);
+    try { setMeta(await fetchHf(normalized)); } catch (e: any) { setError(e.message); } finally { setBusy(false); }
   };
   const runBulk = async () => {
     const ids = parseIdList(bulk); const ok: ModelEntry[] = []; const errors: string[] = [];
+    if (!ids.length) { setBulkResult({ ok, errors: ['No valid model IDs found — paste one owner/model-name (or Hugging Face URL) per line.'] }); return; }
+    if (ids.length > 25) errors.push(`Only the first 25 of ${ids.length} IDs were looked up.`);
     setBusy(true);
     for (const x of ids.slice(0, 25)) {
       try { ok.push(entryFromHf(await fetchHf(x))); } catch (e: any) { errors.push(e.message); }
@@ -297,9 +374,10 @@ function Lookup({ onUse, onBulk }: { onUse: (e: ModelEntry) => void; onBulk: (e:
   return (
     <main className="panel">
       <h2 className="page-title">Live Hugging Face lookup</h2>
-      <p className="muted">Real public metadata, no key: licence, downloads, likes, last modified, task. Public data only — it cannot see private deployments, and gated/private models return an honest error.</p>
+      <p className="muted">Real public metadata, no key: licence, downloads (trailing 30 days, as Hugging Face counts them — automated pulls included), likes, last modified, task. Paste a model ID or a huggingface.co URL. Public data only — it cannot see private deployments; gated models show their public card, private/missing ones return an honest error.</p>
       <div className="row">
-        <input className="grow" value={id} onChange={e => setId(e.target.value)} placeholder="owner/model-name" />
+        <input className="grow" value={id} onChange={e => setId(e.target.value)} placeholder="owner/model-name"
+          onKeyDown={e => { if (e.key === 'Enter' && !busy) void run(); }} aria-label="Hugging Face model ID" />
         <button className="primary" disabled={busy} onClick={run}>{busy ? 'Looking up…' : 'Look up live'}</button>
       </div>
       {error && <p className="error">{error}</p>}
@@ -307,9 +385,10 @@ function Lookup({ onUse, onBulk }: { onUse: (e: ModelEntry) => void; onBulk: (e:
         <article className="card lookup-card">
           <h3>{meta.hfId}</h3>
           <dl>
-            <div><dt>Licence</dt><dd>{meta.licence}</dd></div>
+            <div><dt>Licence</dt><dd className={licenceClass(meta.licence) !== 'permissive' ? 'bad' : ''}>{meta.licence} ({licenceClass(meta.licence)})</dd></div>
             <div><dt>Task</dt><dd>{meta.pipelineTag || '—'}</dd></div>
-            <div><dt>Downloads</dt><dd>{fmtNum(meta.downloads)}</dd></div>
+            <div><dt>Downloads · 30 days</dt><dd>{fmtNum(meta.downloads)}</dd></div>
+            <div><dt>Downloads · all time</dt><dd>{fmtNum(meta.downloadsAllTime)}</dd></div>
             <div><dt>Likes</dt><dd>{fmtNum(meta.likes)}</dd></div>
             <div><dt>Last modified</dt><dd>{meta.lastModified.slice(0, 10) || '—'}</dd></div>
             <div><dt>Gated</dt><dd>{meta.gated ? 'yes' : 'no'}</dd></div>
@@ -326,8 +405,8 @@ function Lookup({ onUse, onBulk }: { onUse: (e: ModelEntry) => void; onBulk: (e:
       <div className="row"><button disabled={busy} onClick={runBulk}>Look up all (max 25)</button></div>
       {bulkResult && (
         <div>
-          <p>{bulkResult.ok.length} found live, {bulkResult.errors.length} failed.</p>
-          <ul>{bulkResult.ok.map(e => <li key={e.hfId}>{e.hfId} · {e.licence} · {fmtNum(e.downloads)} downloads</li>)}</ul>
+          <p>{bulkResult.ok.length} found live{bulkResult.errors.length ? `, ${bulkResult.errors.length} problem(s) below` : ''}.</p>
+          <ul>{bulkResult.ok.map(e => <li key={e.hfId}>{e.hfId} · {e.licence} · {fmtNum(e.downloads)} downloads (30d)</li>)}</ul>
           {bulkResult.errors.map((e, i) => <p key={i} className="error">{e}</p>)}
           {bulkResult.ok.length > 0 &&
             <button className="primary" onClick={() => onBulk(bulkResult.ok)}>Catalogue {bulkResult.ok.length} model(s)</button>}
@@ -348,7 +427,13 @@ function Import({ onImport }: { onImport: (e: ModelEntry[]) => void }) {
       if (trimmed.startsWith('[')) {
         const data = JSON.parse(trimmed);
         if (!Array.isArray(data)) throw new Error('JSON must be an array of entries.');
-        setPreview(data.map((d: any) => ({ ...blankEntry(), ...d, history: d.history ?? [] })));
+        const now = new Date().toISOString();
+        const entries = (data.map((d: any) => normalizeEntry(d, now)).filter(Boolean) as ModelEntry[])
+          .map(e => ({ ...e,
+            approvalVerified: e.approvalStatus === 'approved' || e.approvalStatus === 'conditional' ? false : e.approvalVerified,
+            history: [...e.history, { at: now, actor: 'import', action: 'Imported (approval not verified)' }] }));
+        if (!entries.length) throw new Error('No entries with a name or Hugging Face ID found in that JSON.');
+        setPreview(entries);
       } else {
         const entries = parseCsv(raw).map(r => entryFromRow(r)).filter(Boolean) as ModelEntry[];
         if (!entries.length) throw new Error('No rows with a name/model column found. Header row required.');
@@ -373,6 +458,7 @@ function Import({ onImport }: { onImport: (e: ModelEntry[]) => void }) {
         <div>
           <p>{preview.length} entr{preview.length === 1 ? 'y' : 'ies'} ready:</p>
           <ul>{preview.slice(0, 20).map((e, i) => <li key={i}>{e.name} · {e.provider || '—'} · owner {e.owner || 'none'} · {e.licence}</li>)}</ul>
+          {preview.length > 20 && <p className="muted">…and {preview.length - 20} more (preview truncated, import is not).</p>}
           <button className="primary" onClick={() => onImport(preview)}>Import {preview.length}</button>
         </div>
       )}
@@ -380,8 +466,8 @@ function Import({ onImport }: { onImport: (e: ModelEntry[]) => void }) {
   );
 }
 
-function Editor({ entry, onClose, onSave, onDelete }:
-  { entry: ModelEntry; onClose: () => void; onSave: (e: ModelEntry) => void; onDelete: (id: string) => void }) {
+function Editor({ entry, all, onClose, onSave, onDelete }:
+  { entry: ModelEntry; all: ModelEntry[]; onClose: () => void; onSave: (e: ModelEntry) => void; onDelete: (id: string) => void }) {
   const [e, setE] = useState<ModelEntry>(entry);
   const set = (k: keyof ModelEntry, v: any) => setE(prev => ({ ...prev, [k]: v }));
   const field = (label: string, k: keyof ModelEntry, props: any = {}) => (
@@ -410,6 +496,17 @@ function Editor({ entry, onClose, onSave, onDelete }:
           {field('Source URL', 'sourceUrl')}
         </div>
         <label>Notes<textarea rows={3} value={e.notes} onChange={ev => set('notes', ev.target.value)} /></label>
+        <div className="row checks">
+          <label className="check"><input type="checkbox" checked={!!e.sample}
+            onChange={ev => set('sample', ev.target.checked || undefined)} /> Labelled SAMPLE card</label>
+          {(e.approvalStatus === 'approved' || e.approvalStatus === 'conditional') &&
+            <label className="check"><input type="checkbox" checked={e.approvalVerified !== false}
+              onChange={ev => set('approvalVerified', ev.target.checked)} /> I verified this approval record</label>}
+        </div>
+        {(() => { const flags = lintModel(e, all.length ? all : [e]); return flags.length > 0 && (
+          <div className="editor-lint"><strong>Governance warnings on this card</strong>
+            <ul>{flags.map(f => <li key={f.rule}><span className={`sev sev-${f.severity}`}>{f.severity}</span> {f.message}</li>)}</ul>
+          </div>); })()}
         {e.history.length > 0 && <><h3>History</h3>
           <ul className="history">{e.history.map((h, i) => <li key={i}>{h.at.slice(0, 10)} · {h.actor} · {h.action}</li>)}</ul></>}
         <div className="row spread">
@@ -424,6 +521,7 @@ function Editor({ entry, onClose, onSave, onDelete }:
   );
 }
 
+const webNotified = new Set<string>();
 async function scheduleAlerts(items: ModelEntry[]) {
   const due = items.filter(m => m.reviewDate && m.approvalStatus !== 'retired')
     .flatMap(m => [30, 14, 7, 1].map(days => ({ m, days,
@@ -434,17 +532,25 @@ async function scheduleAlerts(items: ModelEntry[]) {
     const perm = await LocalNotifications.requestPermissions();
     if (perm.display !== 'granted') throw new Error('no permission');
     const pending = await LocalNotifications.getPending();
-    if (pending.notifications.length) await LocalNotifications.cancel({ notifications: pending.notifications });
+    const own = pending.notifications.filter(n => n.id >= 4000 && n.id < 5000);
+    if (own.length) await LocalNotifications.cancel({ notifications: own });
     if (due.length) await LocalNotifications.schedule({ notifications: due.map((x, i) => ({
       id: 4000 + i, title: 'ModelDocket review due',
       body: `${x.m.name} review in ${x.days} day(s) (${x.m.reviewDate})`,
       schedule: { at: x.at } })) });
   } catch {
     // Web fallback: notify now about anything due within 7 days, while open.
-    if ('Notification' in window && Notification.permission === 'granted') {
-      for (const m of items) {
-        const d = m.reviewDate ? daysUntil(m.reviewDate) : null;
-        if (d !== null && d >= 0 && d <= 7) new Notification('ModelDocket review due', { body: `${m.name} review in ${d} day(s)` });
+    if ('Notification' in window) {
+      if (Notification.permission === 'default') await Notification.requestPermission().catch(() => 'denied');
+      if (Notification.permission === 'granted') {
+        for (const m of items) {
+          const d = m.reviewDate ? daysUntil(m.reviewDate) : null;
+          const key = `${m.id}:${m.reviewDate}`;
+          if (d !== null && d >= 0 && d <= 7 && !webNotified.has(key)) {
+            webNotified.add(key);
+            new Notification('ModelDocket review due', { body: `${m.name} review in ${d} day(s)` });
+          }
+        }
       }
     }
   }

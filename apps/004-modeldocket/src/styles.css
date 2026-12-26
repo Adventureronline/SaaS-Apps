@@ -86,3 +86,46 @@ h1,h2,h3,.brand h1,.card h3{font-family:Georgia,'Times New Roman',serif}
 .editor,.dossier{background:var(--ivory)}
 button{background:var(--ivory)}button.primary{background:var(--burgundy)}
 @media(max-width:720px){.seal{bottom:100px}}
+
+/* Deep-audit polish: seal in flow (never overlaps text), onboarding, stats */
+.seal-logo{flex:none}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
+.stats{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 0}
+.stats span{background:var(--vellum);border:1px solid var(--khaki);border-radius:4px;padding:6px 14px;font-size:14px}
+.stats strong{font-family:Georgia,serif;font-size:18px;color:var(--burgundy)}
+.stats .bad strong{color:var(--bad)}
+.sample-banner{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;
+ margin:12px 0 0;padding:10px 14px;background:#f7ecd2;border:1.5px dashed var(--brass);border-radius:6px;font-size:14px}
+.steps{text-align:left;max-width:640px;margin:18px auto;line-height:1.55}
+.steps li{margin:8px 0}
+.card-foot{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-top:14px}
+.card-foot .row{margin-top:0}
+.seal{position:static;flex:none;width:76px;height:76px}
+.unverified{color:var(--sienna);font-weight:700;font-size:13px;margin:8px 0 0}
+.grid{grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr))}
+.checks{gap:18px}
+label.check{display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:14px;color:var(--sepia)}
+label.check input{width:auto}
+.editor-lint{margin-top:14px;background:#f7ecd2;border-left:4px solid var(--sienna);padding:10px 14px;border-radius:4px}
+.editor-lint ul{margin:8px 0 0;padding-left:18px}
+.agenda-row .sample{margin:0 8px}
+@media(max-width:720px){
+ .tabs{flex-wrap:wrap}
+ .tabs button{flex:1 1 auto;padding:7px 8px;font-size:14px;white-space:nowrap}
+ .brand p{font-size:14px}
+ .seal{width:64px;height:64px;font-size:8px}
+ .stats span{flex:1 1 40%;text-align:center}
+ .sample-banner{flex-direction:column;align-items:stretch;text-align:left}
+ .card{padding:14px}
+ dd{word-break:break-word}
+}
+@media print{
+ .app>*{display:none!important}
+ .app:has(.overlay)>.overlay{display:block!important;position:static;background:none;padding:0}
+ .app:not(:has(.overlay))>.vault{display:block!important}
+ .vault section,.vault .page-title{display:none!important}
+ .print-only{display:block!important}
+ .dossier{border:0;max-height:none;box-shadow:none}
+ .dossier button{display:none!important}
+}
