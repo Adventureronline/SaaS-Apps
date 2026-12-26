@@ -24,6 +24,8 @@ Installers are **not** inside the code folders — they are on each app's
 | **009 IntegrationPulse** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/integrationpulse-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/integrationpulse-v0.1.0/IntegrationPulse_0.1.0_x64-setup.exe) |
 | **010 DeadLetterDesk** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/deadletterdesk-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/deadletterdesk-v0.1.0/DeadLetterDesk_0.1.0_x64-setup.exe) |
 | **011 SurfaceLedger** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/SurfaceLedger_0.1.0_x64-setup.exe) |
+| **012 ShieldLedger** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/shieldledger-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/shieldledger-v0.1.0/ShieldLedger_0.1.0_x64-setup.exe) |
+| **013 VaultVerify** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/vaultverify-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/vaultverify-v0.1.0/VaultVerify_0.1.0_x64-setup.exe) |
 
 All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 Installers are unsigned (free-only), so Windows SmartScreen / Android
@@ -46,6 +48,8 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 010 | N153 | [DeadLetterDesk](apps/010-deadletterdesk/) — Webhook Failure Monitor | A | Released v0.1.0, checked on PC + mobile |
 
 | 011 | O33 | [SurfaceLedger](apps/011-surfaceledger/) — External Attack Surface Monitor | A | Released v0.1.0, awaiting batch check |
+| 012 | O31 | [ShieldLedger](apps/012-shieldledger/) — SMB Cybersecurity Posture Dashboard | A | Released v0.1.0, awaiting batch check |
+| 013 | O34 | [VaultVerify](apps/013-vaultverify/) — Backup and Recovery Verification System | A | Released v0.1.0, awaiting batch check |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
