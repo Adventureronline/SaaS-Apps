@@ -1,0 +1,15 @@
+# Local dev: CostLedger API + PostgreSQL. Change password before non-local use.
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      DATABASE_URL: postgresql://costledger:changeme@postgres:5432/costledger
+    depends_on:
+      postgres: {condition: service_healthy}
+  postgres:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: costledger, POSTGRES_PASSWORD: changeme, POSTGRES_DB: costledger}
+    volumes: [pg-data:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL","pg_isready -U costledger"], interval: 3s, timeout: 3s, retries: 10}
+volumes: {pg-data: {}}

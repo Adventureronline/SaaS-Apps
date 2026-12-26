@@ -1,0 +1,17 @@
+
+*{box-sizing:border-box}body{margin:0;font-family:'Segoe UI',system-ui,sans-serif;background:linear-gradient(180deg,#e0f2fe,#f8fafc 40%);color:#0c2d48}
+.wrap{max-width:1180px;margin:auto;padding:22px}header{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.logo{width:58px;height:58px;border-radius:18px;display:grid;place-items:center;font-size:30px;background:#fff;color:#0284c7;box-shadow:0 8px 24px #0284c733}
+h1{margin:0;letter-spacing:.16em;color:#0369a1}header p{margin:2px 0;color:#47708c}
+nav{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}button{padding:9px 15px;border:1px solid #bae6fd;border-radius:999px;background:#fff;color:#0369a1;cursor:pointer;font-weight:600}
+button.on,button.primary{background:#f97316;border-color:#f97316;color:#fff}
+.ticker{margin:16px 0;padding:10px 14px;background:#0369a1;color:#e0f2fe;border-radius:12px;font-family:Consolas,monospace;font-size:13px}
+.msg{padding:12px;background:#fff7ed;border-left:4px solid #f97316;border-radius:8px;margin-bottom:14px}
+.grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+.stat,.card{background:#fff;border:1px solid #e0f2fe;border-radius:18px;padding:18px;margin-bottom:14px;box-shadow:0 6px 20px #0369a114}
+.stat b{font-size:34px;color:#0284c7;display:block}.stat.warn b{color:#ea580c}.stat span,.dim{color:#5b7d94}
+.find{padding:10px 12px;border-left:4px solid #f59e0b;background:#fffbeb;border-radius:8px}.find.HIGH{border-color:#dc2626;background:#fef2f2}
+.bar{display:grid;grid-template-columns:130px 1fr 150px;gap:10px;align-items:center;margin:9px 0}.bar div{height:14px;background:#e0f2fe;border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#38bdf8,#f97316);border-radius:99px;transition:width .6s}
+.row{border-bottom:1px solid #e0f2fe;padding:8px 0}footer{color:#5b7d94;margin-top:18px;font-size:13px}
+@media(max-width:640px){.bar{grid-template-columns:90px 1fr 110px}h1{font-size:22px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
