@@ -5,7 +5,7 @@ on:
     tags:
       - 'answerledger-v*'
     paths:
-      - 'apps/015-answerledger/**'
+      - 'apps/015-answervault/**'
       - '.github/workflows/build-answerledger.yml'
   workflow_dispatch:
 
@@ -17,14 +17,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: apps/015-answerledger
+        working-directory: apps/015-answervault
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: apps/015-answerledger/package-lock.json
+          cache-dependency-path: apps/015-answervault/package-lock.json
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -35,37 +35,37 @@ jobs:
       - run: npx cap add android || true
       - run: npx cap sync android
       - name: Build debug APK
-        working-directory: apps/015-answerledger/android
+        working-directory: apps/015-answervault/android
         run: ./gradlew assembleDebug
       - name: Upload APK to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: apps/015-answerledger/android/app/build/outputs/apk/debug/app-debug.apk
+          files: apps/015-answervault/android/app/build/outputs/apk/debug/app-debug.apk
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: answerledger-android-debug-apk
-          path: apps/015-answerledger/android/app/build/outputs/apk/debug/app-debug.apk
+          path: apps/015-answervault/android/app/build/outputs/apk/debug/app-debug.apk
 
   windows:
     runs-on: windows-latest
     defaults:
       run:
-        working-directory: apps/015-answerledger
+        working-directory: apps/015-answervault
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: apps/015-answerledger/package-lock.json
+          cache-dependency-path: apps/015-answervault/package-lock.json
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: apps/015-answerledger/src-tauri -> target
+          workspaces: apps/015-answervault/src-tauri -> target
       - run: npm ci
       - run: npm run icons
       - name: Build Tauri app (NSIS + MSI)
@@ -75,12 +75,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            apps/015-answerledger/src-tauri/target/release/bundle/nsis/*.exe
-            apps/015-answerledger/src-tauri/target/release/bundle/msi/*.msi
+            apps/015-answervault/src-tauri/target/release/bundle/nsis/*.exe
+            apps/015-answervault/src-tauri/target/release/bundle/msi/*.msi
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
           name: answerledger-windows-installers
           path: |
-            apps/015-answerledger/src-tauri/target/release/bundle/nsis/*.exe
-            apps/015-answerledger/src-tauri/target/release/bundle/msi/*.msi
+            apps/015-answervault/src-tauri/target/release/bundle/nsis/*.exe
+            apps/015-answervault/src-tauri/target/release/bundle/msi/*.msi

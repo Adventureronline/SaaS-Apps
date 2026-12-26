@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 env:
-  APP_DIR: apps/018-costledger
+  APP_DIR: apps/018-cloudbill
 
 jobs:
   android:

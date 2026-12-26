@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 env:
-  APP_DIR: apps/019-outageledger
+  APP_DIR: apps/019-outagewire
 
 jobs:
   android:

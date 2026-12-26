@@ -31,7 +31,7 @@ jobs:
       - name: Install dependencies
         run: npm install
       - name: Generate icons
-        run: node scripts/make-icons.mjs
+        run: npm run icons
       - name: Build Tauri app
         run: npx tauri build
       - uses: actions/upload-artifact@v4
@@ -62,7 +62,7 @@ jobs:
       - name: Sync Capacitor
         run: npx cap sync android
       - name: Generate icons
-        run: node scripts/make-icons.mjs
+        run: npm run icons
       - name: Build debug APK
         working-directory: apps/009-integrationpulse/android
         run: ./gradlew assembleDebug

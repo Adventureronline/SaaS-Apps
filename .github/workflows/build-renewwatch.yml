@@ -29,7 +29,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - run: rm -rf android && npx cap add android && node scripts/make-icons.mjs && npx cap sync android
+      - run: rm -rf android && npx cap add android && npm run icons && npx cap sync android
       - run: cd android && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v7
         with:
@@ -55,7 +55,7 @@ jobs:
           cache-dependency-path: apps/001-renewwatch/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
-      - run: node scripts/make-icons.mjs
+      - run: npm run icons
       - run: npx tauri build
       - uses: actions/upload-artifact@v7
         with:
