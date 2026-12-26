@@ -7,9 +7,9 @@ shows what's missing, expired, unapproved, or missing evidence.
 
 ## Download
 
-- Android: https://github.com/Adventureronline/SaaS-Apps/releases/download/docwarden-v0.1.0/app-debug.apk
-- Windows: https://github.com/Adventureronline/SaaS-Apps/releases/download/docwarden-v0.1.0/DocWarden_0.1.0_x64-setup.exe
-- Release: https://github.com/Adventureronline/SaaS-Apps/releases/tag/docwarden-v0.1.0
+- Android: https://github.com/Adventureronline/SaaS-Apps/releases/download/docwarden-v0.2.0/app-debug.apk
+- Windows: https://github.com/Adventureronline/SaaS-Apps/releases/download/docwarden-v0.2.0/DocWarden_0.2.0_x64-setup.exe
+- Release: https://github.com/Adventureronline/SaaS-Apps/releases/tag/docwarden-v0.2.0
 
 Unsigned builds: Windows SmartScreen "More info → Run anyway"; Android
 allow install from browser. Free-only direct downloads, no store listing.

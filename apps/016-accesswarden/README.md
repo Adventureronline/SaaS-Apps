@@ -51,7 +51,7 @@ dates are generated relative to today, so the demo never goes stale. Use
 real audit; a blank start persists across restarts.
 
 ## Download
-- Android APK + Windows installer: https://github.com/Adventureronline/SaaS-Apps/releases/tag/accesswarden-v0.1.0
+- Android APK + Windows installer: https://github.com/Adventureronline/SaaS-Apps/releases/tag/accesswarden-v0.2.0
 - Unsigned free build: Windows SmartScreen "More info → Run anyway", Android "install anyway".
 
 ## Stack & architecture

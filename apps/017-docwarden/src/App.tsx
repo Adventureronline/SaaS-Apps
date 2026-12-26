@@ -262,5 +262,5 @@ export default function App(){
    <p className="note">Local-first: data stays on this device. Export a JSON backup to move PC ↔ phone.
     Companion backend in server/ (Python FastAPI + PostgreSQL) for team use.</p>
   </section>}
-  <footer>DocWarden v0.1.0 · local-first, no login · not legal advice</footer>
+  <footer>DocWarden v0.2.0 · local-first, no login · not legal advice</footer>
  </div>}

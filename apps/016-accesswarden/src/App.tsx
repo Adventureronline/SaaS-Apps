@@ -356,7 +356,7 @@ export default function App() {
         </section>
       )}
 
-      <footer>AccessWarden v0.1.0 · local-first · import-based audit, decisions exported — revocation happens in each SaaS admin console.</footer>
+      <footer>AccessWarden v0.2.0 · local-first · import-based audit, decisions exported — revocation happens in each SaaS admin console.</footer>
     </div>
   )
 }
