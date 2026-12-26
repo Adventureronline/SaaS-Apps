@@ -1,2 +1,2 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-fn main() { waiverledger_lib::run() }
+fn main() { waiverdesk_lib::run() }

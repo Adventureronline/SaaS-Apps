@@ -1,4 +1,4 @@
-/* WaiverLedger — audit dossier / stamp ledger.
+/* WaiverDesk (formerly WaiverLedger) — audit dossier / stamp desk.
    Ink-black on off-white, signal-red stamps, serif display + mono data,
    ruled ledger rows. Deliberately unlike RenewWatch and VersionDusk. */
 :root {
@@ -85,8 +85,8 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(
 .bandtext-critical { color: var(--amber); font-weight: 700; }
 
 .stamp { display: inline-block; border: 2.5px solid currentColor; border-radius: 4px;
-  font-family: var(--serif); font-weight: 700; letter-spacing: .14em; font-size: .82rem;
-  padding: 5px 12px; transform: rotate(-4deg); animation: stamp-in .28s ease-out;
+  font-family: var(--serif); font-weight: 700; letter-spacing: .08em; font-size: .78rem;
+  padding: 5px 10px; white-space: nowrap; transform: rotate(-4deg); animation: stamp-in .28s ease-out;
   background: rgba(255,253,246,.7); }
 .stamp-approved { color: var(--green); } .stamp-expired, .stamp-rejected { color: var(--red); }
 .stamp-pending { color: var(--amber); } .stamp-closed { color: var(--muted); }
@@ -98,7 +98,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(
 .matrix-wrap { max-width: 640px; margin: 18px auto; }
 .matrix { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; }
 .mcell { aspect-ratio: 1.25; border: 1px solid var(--rule); padding: 5px; position: relative;
-  display: flex; flex-wrap: wrap; gap: 4px; align-content: flex-start; }
+  display: flex; flex-wrap: wrap; gap: 4px; align-content: flex-start; overflow-y: auto; }
 .riskbg-low { background: #e3efe0; } .riskbg-medium { background: #f7ecd2; }
 .riskbg-high { background: #f8ddc8; } .riskbg-critical { background: #f6cfd4; }
 .mscore { position: absolute; right: 6px; bottom: 3px; font: 700 .8rem var(--mono); color: rgba(20,19,16,.45); }
@@ -177,3 +177,31 @@ tr.dupe { opacity: .45; text-decoration: line-through; }
   .sheet { border: 0; box-shadow: none; max-width: none; }
   .shell > *:not(.dossier-overlay) { display: none !important; }
 }
+
+/* onboarding, sample banner, summary */
+.start-here { display: flex; gap: 10px 22px; flex-wrap: wrap; align-items: baseline;
+  border: 1.5px solid var(--ink); background: var(--sheet); padding: 12px 16px; margin: 14px 0 0;
+  font-size: .93rem; }
+.start-here b { display: inline-grid; place-items: center; width: 20px; height: 20px;
+  border: 2px solid var(--red); color: var(--red); border-radius: 50%; font-size: .78rem;
+  margin-right: 6px; vertical-align: -4px; }
+.linklike { border: 0; background: none; padding: 0; font: inherit; font-weight: 700;
+  color: var(--red); cursor: pointer; text-decoration: underline; }
+.sample-banner { display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+  border: 1.5px dashed var(--amber); background: #fbf4e2; padding: 9px 14px; margin: 12px 0 0;
+  font-size: .92rem; }
+.summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 16px 0 4px; }
+.summary button { border: 1.5px solid var(--ink); background: var(--sheet); padding: 12px 14px;
+  text-align: left; font: 600 .9rem var(--sans); color: var(--muted); cursor: pointer;
+  box-shadow: 3px 3px 0 rgba(20,19,16,.18); }
+.summary button b { display: block; font: 700 1.7rem var(--serif); color: var(--ink); }
+.summary button.alert { border-color: var(--red); }
+.summary button.alert b { color: var(--red); }
+.summary button:hover { background: #efe9d8; }
+:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+@media (max-width: 760px) {
+  .summary { grid-template-columns: 1fr 1fr; }
+  .start-here { flex-direction: column; gap: 8px; }
+}
+
+.stampcell { text-align: right; padding-right: 8px; }

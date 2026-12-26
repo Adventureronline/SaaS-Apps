@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "WaiverLedger",
+  "productName": "WaiverDesk",
   "version": "0.1.0",
   "identifier": "com.adventurer.waiverledger",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "WaiverLedger \u2014 Security Exception Register",
+        "title": "WaiverDesk \u2014 Security Exception Register",
         "width": 1240,
         "height": 840,
         "minWidth": 380,

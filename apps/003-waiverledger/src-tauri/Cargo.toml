@@ -1,10 +1,10 @@
 [package]
-name = "waiverledger"
+name = "waiverdesk"
 version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "waiverledger_lib"
+name = "waiverdesk_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

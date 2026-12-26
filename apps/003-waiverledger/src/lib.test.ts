@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  approveWaiver, bandFor, closeWaiver, daysUntil, detectAndParseImport, effectiveStatus,
-  expiryText, lintWaiver, newWaiver, nextRegisterId, normalizeDate, parseCsvImport,
-  parseMarkdownTable, renewWaiver, renewalChainLength, residualScore, reviewAgenda,
-  riskLevel, riskScore, toCsv, type Waiver,
+  approveAndSupersede, approveWaiver, bandFor, closeWaiver, daysUntil, dedupeWaivers,
+  detectAndParseImport, effectiveStatus, expiryText, lintWaiver, newWaiver,
+  nextRegisterId, normalizeDate, parseCsvImport, parseMarkdownTable, renewWaiver,
+  renewalChainLength, residualScore, reviewAgenda, riskLevel, riskScore,
+  sampleWaivers, sanitizeWaiver, toCsv, type Waiver,
 } from './lib';
 
 const FROM = '2026-12-23';
@@ -95,15 +96,21 @@ describe('governance lint', () => {
 });
 
 describe('renewal chain', () => {
-  it('chain length, renewal creates pending linked record, old superseded', () => {
+  it('chain length, renewal creates pending linked record, old stays in force', () => {
     const a = base({ id: 'EXC-2026-001' });
     const [oldA, b] = renewWaiver(a, [a], 'CISO Office', '2027-06-01', FROM);
-    expect(oldA.status).toBe('closed');
-    expect(oldA.outcome).toBe('superseded');
+    // A pending renewal must not end coverage: original stays approved
+    // until the renewal itself is approved.
+    expect(oldA.status).toBe('approved');
+    expect(oldA.outcome).toBe('');
     expect(b.status).toBe('pending');
     expect(b.renewalOf).toBe('EXC-2026-001');
     expect(b.approver).toBe('');
     expect(renewalChainLength(b, [oldA, b])).toBe(1);
+    const approvedB = approveAndSupersede(b, [oldA, b], 'CISO Office', FROM);
+    expect(approvedB.find(x => x.id === 'EXC-2026-001')?.status).toBe('closed');
+    expect(approvedB.find(x => x.id === 'EXC-2026-001')?.outcome).toBe('superseded');
+    expect(approvedB.find(x => x.id === b.id)?.status).toBe('approved');
     const [, c] = renewWaiver({ ...b, status: 'approved' }, [oldA, b], 'CISO Office', '2027-09-01', FROM);
     expect(renewalChainLength(c, [oldA, b, c])).toBe(2);
     expect(codes({ ...c, status: 'approved', approver: 'CISO Office' }, [oldA, b, c]))
@@ -172,5 +179,85 @@ describe('import parsing', () => {
     const rows = parseCsvImport(csv);
     expect(rows[0].id).toBe('EXC-2026-001');
     expect(rows[0].reason).toBe('a,b');
+  });
+});
+
+describe('audit fixes 2026-12-26', () => {
+  it('closed/rejected records are not linted', () => {
+    const closed = base({ status: 'closed', outcome: 'remediated', approver: 'Req One',
+      compensatingControls: '', expiryDate: '2026-01-01' });
+    expect(codes(closed)).toEqual([]);
+    expect(reviewAgenda([closed], FROM)).toHaveLength(0);
+  });
+  it('pending/draft past expiry is flagged expired-open', () => {
+    expect(codes(base({ status: 'pending', expiryDate: '2026-12-01' }))).toContain('expired-open');
+    expect(codes(base({ status: 'draft', expiryDate: '2026-12-01' }))).toContain('expired-open');
+    expect(codes(base({ status: 'pending', expiryDate: '2027-01-10' }))).toContain('expiring-soon');
+  });
+  it('incomplete and unscored records are flagged, not silently defaulted', () => {
+    expect(codes(base({ policyRef: '', reason: '' }))).toContain('incomplete-record');
+    expect(codes(base({ riskScored: false }))).toContain('unscored-risk');
+    expect(codes(base())).not.toContain('unscored-risk');
+  });
+  it('pending renewal overlapping its original is not a duplicate', () => {
+    const a = base();
+    const [, b] = renewWaiver(a, [a], 'CISO Office', '2027-06-01', FROM);
+    expect(codes(b, [a, b])).not.toContain('duplicate-overlap');
+    expect(codes(a, [a, b])).not.toContain('duplicate-overlap');
+  });
+  it('normalizeDate reads unambiguous mm/dd and month names, no TZ shift', () => {
+    expect(normalizeDate('12/31/2026')).toBe('2026-12-31');
+    expect(normalizeDate('31/12/2026')).toBe('2026-12-31');
+    expect(normalizeDate('01/12/2026')).toBe('2026-12-01'); // ambiguous: day-first, documented
+    expect(normalizeDate('1 Dec 2026')).toBe('2026-12-01');
+    expect(normalizeDate('Dec 1, 2026')).toBe('2026-12-01');
+    expect(normalizeDate('2026-13-01')).toBe('');
+  });
+  it('CSV: BOM, underscore headers, mid-cell quotes, risk round-trip', () => {
+    const csv = '\uFEFFid,policy_ref,expires,inherent_likelihood,inherent_impact,residual_likelihood,residual_impact,evidence\n'
+      + 'EXC-9,POL-1,2027-03-01,4,5,2,5,https://example.invalid/e\n';
+    const rows = parseCsvImport(csv);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].policyRef).toBe('POL-1');
+    expect(rows[0].residualImpact).toBe(5);
+    expect(rows[0].evidenceLinks).toContain('example.invalid');
+    const quoted = parseCsvImport('id,title\nEXC-10,say "hi" there\n');
+    expect(quoted[0].title).toBe('say "hi" there');
+    const round = parseCsvImport(toCsv([base()]));
+    expect(round[0].inherentLikelihood).toBe(4);
+    expect(round[0].residualLikelihood).toBe(2);
+    expect(round[0].evidenceLinks).toContain('example.invalid');
+  });
+  it('formula injection with leading spaces is neutralized', () => {
+    expect(toCsv([base({ title: ' =SUM(A1:A9)' })])).toContain("' =SUM");
+  });
+  it('sanitize + dedupe survive corrupt/legacy records', () => {
+    expect(sanitizeWaiver(null)).toBeNull();
+    expect(sanitizeWaiver({ title: 'no id' })).toBeNull();
+    const w = sanitizeWaiver({ id: 'EXC-1', status: 'bogus', inherentImpact: 99,
+      history: [{ at: 'x', note: 'y' }, 'junk', { note: 3 }] });
+    expect(w?.status).toBe('draft');
+    expect(w?.inherentImpact).toBe(5);
+    expect(w?.history).toHaveLength(1);
+    const { items, dropped } = dedupeWaivers([base(), base(), base({ id: 'EXC-2026-002' })]);
+    expect(items).toHaveLength(2);
+    expect(dropped).toBe(1);
+  });
+  it('samples: labelled, relative-dated, cover the teaching cases', () => {
+    const samples = sampleWaivers(FROM);
+    expect(samples.length).toBeGreaterThanOrEqual(8);
+    expect(samples.every(w => w.sample && w.title.startsWith('Sample:'))).toBe(true);
+    const byId = new Map(samples.map(w => [w.id, w]));
+    expect(effectiveStatus(byId.get('EXC-SAMPLE-1')!, FROM)).toBe('expired');
+    expect(codes(byId.get('EXC-SAMPLE-2')!, samples)).toContain('four-eyes');
+    expect(codes(byId.get('EXC-SAMPLE-3')!, samples)).toEqual([]); // healthy example
+    expect(codes(byId.get('EXC-SAMPLE-4')!, samples)).toContain('missing-approver');
+    expect(codes(byId.get('EXC-SAMPLE-5')!, samples)).toContain('authority-check');
+    expect(renewalChainLength(byId.get('EXC-SAMPLE-8')!, samples)).toBe(2);
+    expect(codes(byId.get('EXC-SAMPLE-8')!, samples)).toContain('repeat-renewal');
+    expect(codes(byId.get('EXC-SAMPLE-10')!, samples)).toEqual([]); // closed history
+    // Relative dates: a year later the same shapes hold.
+    const later = sampleWaivers('2027-12-23');
+    expect(effectiveStatus(later[0], '2027-12-23')).toBe('expired');
   });
 });

@@ -6,7 +6,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
-  "description": "WaiverLedger \u2014 security exception register with risk matrix and governance lint. Local-first, download-only app for Windows and Android.",
+  "description": "WaiverDesk (formerly WaiverLedger) \u2014 security exception register with risk matrix and governance lint. Local-first, download-only app for Windows and Android.",
   "devDependencies": {
     "@capacitor/cli": "^7.4.0",
     "@resvg/resvg-js": "^2.6.2",
@@ -18,7 +18,7 @@
     "vite": "^6.3.0",
     "vitest": "^3.2.0"
   },
-  "name": "waiverledger",
+  "name": "waiverdesk",
   "private": true,
   "scripts": {
     "build": "tsc -b && vite build",
