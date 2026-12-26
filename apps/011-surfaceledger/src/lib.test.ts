@@ -48,3 +48,38 @@ describe("CSV",()=>{
     expect(importAssets("host\nnot a domain","2026-01-03")).toEqual([]);
   });
 });
+import {isScanned,isSampleDomain,findingsForRisk,NOT_SCANNED,type DomainInfo} from "./lib";
+describe("not-scanned state",()=>{
+  const base:DomainInfo={root:"example.com",owner:"",attested:true,addedAt:"2026-01-01",caa:[],ns:[],mx:[]};
+  it("unscanned until a scan completes",()=>{
+    expect(isScanned(base)).toBe(false);
+    expect(isScanned({...base,lastScan:"2026-01-02"})).toBe(true);
+    expect(NOT_SCANNED).toBe("Not scanned yet");
+  });
+  it("risk excludes findings from unscanned domains",()=>{
+    const f=(domain:string)=>({id:domain,domain,kind:"spf",severity:"medium" as const,title:"t",detail:"d",at:"2026-01-01"});
+    const domains=[base,{...base,root:"scanned.com",lastScan:"2026-01-02"}];
+    expect(findingsForRisk([f("example.com"),f("scanned.com")],domains).map(x=>x.domain)).toEqual(["scanned.com"]);
+    expect(riskScore(findingsForRisk([f("example.com")],domains)).score).toBe(0);
+  });
+  it("sample domains are labelled",()=>{
+    expect(isSampleDomain({...base,sourceNote:"SAMPLE data"})).toBe(true);
+    expect(isSampleDomain(base)).toBe(false);
+  });
+});
+import {isNullMx,cleanCaa} from "./lib";
+describe("live-source accuracy",()=>{
+  it("null MX is no-mail, not a mail server",()=>{
+    expect(isNullMx(["0 ."])).toBe(true);
+    expect(isNullMx(["10 smtp.google.com."])).toBe(false);
+    expect(isNullMx([])).toBe(false);
+  });
+  it("multiple SPF/DMARC records are invalid, split-string SPF joins",()=>{
+    expect(parseSPF(['"v=spf1 -all"','"v=spf1 ~all"']).weak).toBe(true);
+    expect(parseSPF(['"v=spf1 include:servers." "mcsv.net ~all"']).record).toContain("servers.mcsv.net");
+    expect(parseDMARC(['"v=DMARC1; p=reject"','"v=DMARC1; p=none"']).weak).toBe(true);
+  });
+  it("CAA display strips quotes",()=>{
+    expect(cleanCaa('0 issue "letsencrypt.org"')).toBe("0 issue letsencrypt.org");
+  });
+});

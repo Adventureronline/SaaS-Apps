@@ -28,7 +28,7 @@ def make_client(transport=None) -> httpx.AsyncClient:
                              proxy=proxy if transport is None else None,
                              verify=ca if ca and os.path.exists(ca) else True,
                              trust_env=False, follow_redirects=True,
-                             headers={"user-agent": "SurfaceLedger/0.1"})
+                             headers={"user-agent": "SurfaceMap/0.1"})
 
 
 class SourceError(RuntimeError):
@@ -62,11 +62,32 @@ async def fetch_ct(client: httpx.AsyncClient, domain: str) -> tuple[list[dict], 
     """
     errors = []
     try:
-        r = await _get(client, CERTSPOTTER, params={
-            "domain": domain, "include_subdomains": "true",
-            "expand": ["dns_names", "issuer"]})
-        r.raise_for_status()
-        return extract_hosts(r.json(), domain), "certspotter"
+        # Cert Spotter pages at 100 issuances (google.com fills a page in ~1
+        # week); follow after=<last id> up to 4 pages, label any cap hit.
+        issuances, seen, after, note = [], set(), None, ""
+        for page in range(4):
+            params = {"domain": domain, "include_subdomains": "true",
+                      "expand": ["dns_names", "issuer"]}
+            if after:
+                params["after"] = after
+            r = await _get(client, CERTSPOTTER, params=params)
+            if r.status_code == 429:
+                raise SourceError("certspotter rate limit (429, free quota)")
+            r.raise_for_status()
+            rows = r.json()
+            for row in rows:
+                key = str(row.get("id") or (row.get("dns_names"), row.get("not_before")))
+                if key not in seen:
+                    seen.add(key)
+                    issuances.append(row)
+            if len(rows) < 100:
+                note = f"certspotter (CT complete: {len(issuances)} issuances)"
+                break
+            after = str(rows[-1].get("id") or "")
+            if not after or page == 3:
+                note = (f"certspotter (CT capped: {len(issuances)} issuances; "
+                        "very large domains may have older hosts beyond cap)")
+        return extract_hosts(issuances, domain), note
     except (httpx.HTTPError, ValueError) as e:
         errors.append(f"certspotter: {e}")
     try:
@@ -94,23 +115,28 @@ async def doh(client: httpx.AsyncClient, name: str, rtype: str) -> dict:
 
 
 async def fetch_dns(client: httpx.AsyncClient, domain: str) -> dict:
-    async def answers(name, rtype):
+    failed: list[str] = []
+
+    async def answers(name, rtype, label=None):
         try:
             return (await doh(client, name, rtype))["answers"]
         except httpx.HTTPError:
+            failed.append(label or rtype)  # unknown, never reported missing
             return []
 
     a = await answers(domain, "A")
     aaaa = await answers(domain, "AAAA")
     mx = await answers(domain, "MX")
-    txt = await answers(domain, "TXT")
-    dmarc_txt = await answers(f"_dmarc.{domain}", "TXT")
+    txt = await answers(domain, "TXT", "TXT/SPF")
+    dmarc_txt = await answers(f"_dmarc.{domain}", "TXT", "DMARC")
     caa = await answers(domain, "CAA")
     ns = await answers(domain, "NS")
     return {
         "a": [x["data"] for x in a], "aaaa": [x["data"] for x in aaaa],
         "mx": [x["data"] for x in mx], "ns": [x["data"] for x in ns],
         "caa": [x["data"] for x in caa],
+        "failed": failed,
+        "null_mx": all(x["data"].strip() == "0 ." for x in mx) and bool(mx),
         "spf": parse_spf([x["data"] for x in txt]),
         "dmarc": parse_dmarc([x["data"] for x in dmarc_txt]),
     }

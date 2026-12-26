@@ -1,4 +1,4 @@
-SurfaceLedger live passive-source proof 2026-12-26T07:47:15Z
+SurfaceMap live passive-source proof 2026-12-26T07:47:15Z
 https://api.certspotter.com/v1/issuances?domain=example.com&include_subdomains=true&expand=dns_names&expand=issuer 200 ACAO *
 example.com issuances 12 unique hosts 3 sample [ '*.example.com', 'emudhra-lab.example.com', 'example.com' ]
 https://cloudflare-dns.com/dns-query?name=example.com&type=A 200 ACAO *

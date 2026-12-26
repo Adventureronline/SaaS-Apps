@@ -46,7 +46,7 @@ class Store:
             with self.conn.cursor() as cur:
                 cur.execute(schema)
         else:
-            path = sqlite_path or os.environ.get("DATABASE_PATH", "surfaceledger.db")
+            path = sqlite_path or os.environ.get("DATABASE_PATH", "surfacemap.db")
             self.conn = sqlite3.connect(path, check_same_thread=False)
             self.conn.row_factory = sqlite3.Row
             self.conn.executescript(SQLITE_SCHEMA)

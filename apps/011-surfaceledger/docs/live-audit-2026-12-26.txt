@@ -1,0 +1,34 @@
+SurfaceMap live-source audit — 2026-12-26 (passive public sources only)
+Sources: Cert Spotter CT (ACAO *), Cloudflare DoH (ACAO *), rdap.org (ACAO *)
+
+google.com   CT 400 issuances / 4 pages (CAP HIT, labelled) -> 445 hosts
+             (single page before fix: 100 issuances -> 68 hosts, silently truncated)
+             SPF v=spf1 include:_spf.google.com ~all | DMARC p=reject
+             CAA 0 issue pki.goog | NS 4 | MX 10 smtp.google.com
+             RDAP expiry 2028-09-14
+github.com   CT 77 issuances / 1 page (complete) -> 58 hosts
+             SPF split-string TXT joins correctly, ends ~all
+             DMARC p=quarantine sp=reject pct=100 | CAA digicert/globalsign/
+             letsencrypt/sectigo | RDAP expiry 2028-10-09
+example.com  CT 12 issuances (complete) -> 3 hosts
+             SPF v=spf1 -all | DMARC p=reject sp=reject | CAA none
+             MX "0 ." = null MX (accepts no mail), now shown as such
+             RDAP expiry 2027-08-13
+neverssl.com CT 6 issuances (complete) -> 2 hosts (small domain)
+             SPF missing (real) | DMARC missing (real) | CAA none | MX none
+             RDAP expiry 2027-10-23
+vignan.ac.in CT 5 issuances (complete) -> 4 hosts
+             SPF v=spf1 include:spf.protection.outlook.com -all
+             DMARC missing (_dmarc NXDOMAIN, status 3) | CAA none
+             RDAP rdap.org timed out (>25s; .in registry RDAP unreachable/
+             no CORS) -> expiry shown unknown, never faked; 8s timeout added
+
+Gaps fixed from this audit:
+- Cert Spotter pagination (after=<id>, up to 4 pages/400 issuances) with
+  complete/capped label; 429 quota named in the error, crt.sh fallback
+  (crt.sh itself timed out in audit) with honest combined error.
+- Fetch timeouts everywhere (CT 20s, DoH 10s, RDAP 8s) — RDAP hang fixed.
+- Root DNS checks settle independently: a failed lookup is "unknown
+  (check failed)", never a missing-record finding (app + server).
+- Null MX detection; multiple SPF/DMARC records flagged invalid;
+  split-string SPF join verified; CAA quote display fixed.

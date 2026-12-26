@@ -1,10 +1,10 @@
 [package]
-name = "surfaceledger"
+name = "surfacemap"
 version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "surfaceledger_lib"
+name = "surfacemap_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

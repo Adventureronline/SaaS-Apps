@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
-import { normalizeDomain,isValidDomain,parseSPF,parseDMARC,danglingRisk,diffHosts,nextAssetState,daysUntil,expirySeverity,riskScore,extractHosts,parseDoH,assetsToCsv,importAssets,uid,cleanTxt,type Asset,type Finding,type Snapshot,type DomainInfo,type Severity } from "./lib";
+import { normalizeDomain,isValidDomain,parseSPF,parseDMARC,danglingRisk,diffHosts,nextAssetState,daysUntil,expirySeverity,riskScore,extractHosts,parseDoH,assetsToCsv,importAssets,uid,cleanTxt,isScanned,isSampleDomain,findingsForRisk,NOT_SCANNED,isNullMx,cleanCaa,type Asset,type Finding,type Snapshot,type DomainInfo,type Severity } from "./lib";
 
-const KEY="surfaceledger-v1";
+const KEY="surfacemap-v1"; const OLD_KEY="surfaceledger-v1"; // pre-rename key, migrated on load
 interface State{domains:DomainInfo[];assets:Asset[];snapshots:Snapshot[];findings:Finding[]}
 const empty:State={domains:[],assets:[],snapshots:[],findings:[]};
-const load=():State=>{try{return {...empty,...JSON.parse(localStorage.getItem(KEY)||"{}")}}catch{return empty}};
+const load=():State=>{try{return {...empty,...JSON.parse(localStorage.getItem(KEY)||localStorage.getItem(OLD_KEY)||"{}")}}catch{return empty}};
 const nowIso=()=>new Date().toISOString();
 const fmt=(iso?:string)=>iso?new Date(iso).toLocaleDateString():"—";
 function download(name:string,text:string,type:string){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
-async function doh(name:string,type:string){const r=await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=${type}`,{headers:{accept:"application/dns-json"}});if(!r.ok)throw new Error(`DoH ${r.status}`);return parseDoH(await r.json())}
+async function fetchT(url:string,opts:RequestInit={},ms=15000){const c=new AbortController();const id=setTimeout(()=>c.abort(),ms);try{return await fetch(url,{...opts,signal:c.signal})}finally{clearTimeout(id)}}
+async function doh(name:string,type:string){const r=await fetchT(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=${type}`,{headers:{accept:"application/dns-json"}},10000);if(!r.ok)throw new Error(`DoH ${r.status}`);return parseDoH(await r.json())}
 const datas=(d:any)=>d.answers.map((a:any)=>a.data);
 async function notify(title:string,body:string){
   try{
@@ -40,7 +41,11 @@ export default function App(){
   const [busy,setBusy]=useState(""); const [msg,setMsg]=useState(""); const [filter,setFilter]=useState("all"); const [q,setQ]=useState("");
   const [importText,setImportText]=useState("");
   useEffect(()=>{localStorage.setItem(KEY,JSON.stringify(state))},[state]);
-  const risk=useMemo(()=>riskScore(state.findings),[state.findings]);
+  const riskFindings=useMemo(()=>findingsForRisk(state.findings,state.domains),[state.findings,state.domains]);
+  const risk=useMemo(()=>riskScore(riskFindings),[riskFindings]);
+  const scannedCount=state.domains.filter(isScanned).length;
+  const unscannedCount=state.domains.length-scannedCount;
+  const hasSample=state.domains.some(d=>isSampleDomain(d,state.assets));
   const assets=state.assets.filter(a=>(filter==="all"||a.state===filter||a.status===filter)&&(a.host.includes(q.toLowerCase())||a.owner.toLowerCase().includes(q.toLowerCase())));
 
   function addDomain(){
@@ -49,7 +54,7 @@ export default function App(){
     if(!attest){setMsg("Tick the attestation: only scan domains you own or are authorized to monitor.");return}
     if(state.domains.some(d=>d.root===r)){setMsg(r+" is already on the map.");return}
     setState(s=>({...s,domains:[...s.domains,{root:r,owner,attested:true,addedAt:nowIso(),caa:[],ns:[],mx:[]}]}));
-    setRoot("");setAttest(false);setMsg(r+" added. Hit Scan live — passive public sources only.");
+    setRoot("");setAttest(false);setMsg(r+" added — not scanned yet, so nothing is known about its SPF/DMARC/CAA/assets. Hit \u201cScan live now\u201d on its card (passive public sources only).");
   }
 
   async function scan(d:DomainInfo){
@@ -58,16 +63,30 @@ export default function App(){
     const add=(kind:string,severity:Severity,title:string,detail:string,host?:string)=>findings.push({id:uid(),domain:d.root,host,kind,severity,title,detail,at});
     try{
       // CT discovery: Cert Spotter primary (CORS * verified), crt.sh fallback
-      let issuances:any[]=[]; let source="Cert Spotter CT";
+      let issuances:any[]=[]; let source="Cert Spotter CT"; let ctNote="";
       try{
-        const r=await fetch(`https://api.certspotter.com/v1/issuances?domain=${d.root}&include_subdomains=true&expand=dns_names&expand=issuer`);
-        if(!r.ok)throw new Error(String(r.status)); issuances=await r.json();
-      }catch{
+        // Cert Spotter pages at 100 issuances; google.com fills a page in ~1 week,
+        // so a single page silently truncates big inventories (and breaks diffs).
+        // Follow `after=<last id>` for up to 4 pages and label any cap hit.
+        let after=""; const seen=new Set<string>();
+        for(let page=0;page<4;page++){
+          const r=await fetchT(`https://api.certspotter.com/v1/issuances?domain=${d.root}&include_subdomains=true&expand=dns_names&expand=issuer${after?`&after=${after}`:""}`,{},20000);
+          if(r.status===429)throw new Error("Cert Spotter rate limit (429, free quota)");
+          if(!r.ok)throw new Error("Cert Spotter "+r.status);
+          const rows=await r.json();
+          for(const row of rows){const k=String(row.id??JSON.stringify(row.dns_names)+row.not_before);if(!seen.has(k)){seen.add(k);issuances.push(row)}}
+          if(rows.length<100){ctNote=`CT complete: ${issuances.length} issuances`;break}
+          after=String(rows[rows.length-1].id||"");
+          if(!after||page===3)ctNote=`CT capped: ${issuances.length} issuances over ${page+1} page(s) — very large domains may have older hosts beyond the cap, so diffs can show window churn`;
+        }
+      }catch(ctErr:any){
         source="crt.sh CT (fallback)";
-        const r=await fetch(`https://crt.sh/?q=%25.${d.root}&output=json`);
-        if(!r.ok)throw new Error("CT sources unavailable ("+r.status+") — try again later; DNS checks still possible manually.");
+        let r:Response;
+        try{r=await fetchT(`https://crt.sh/?q=%25.${d.root}&output=json`,{},25000)}catch{throw new Error(`CT sources unavailable (${ctErr?.message||ctErr}; crt.sh timed out/unreachable) — try again later.`)}
+        if(!r.ok)throw new Error(`CT sources unavailable (${ctErr?.message||ctErr}; crt.sh ${r.status}) — try again later.`);
         const rows=await r.json();
         issuances=rows.map((x:any)=>({dns_names:String(x.name_value||"").split("\n"),not_before:x.not_before,not_after:x.not_after,issuer:{name:x.issuer_name}}));
+        ctNote=`CT via crt.sh fallback: ${issuances.length} issuances`;
       }
       const hosts=extractHosts(issuances,d.root);
       const hostNames=hosts.map(h=>h.host);
@@ -75,25 +94,35 @@ export default function App(){
       const diff=prevSnap?diffHosts(prevSnap.hosts,hostNames):{added:[],removed:[],kept:hostNames};
       if(prevSnap) diff.added.forEach(h=>add("new-subdomain","info",`New subdomain — ${h}`,"Appeared in CT since last snapshot. Confirm it is yours and owned.",h));
       // DNS root records
-      const [aRec,aaaa,mx,txt,ns,caa,dmarcTxt]=await Promise.all([
+      // Each root check settles independently: a failed lookup is "unknown",
+      // never reported as a missing record.
+      const settled=await Promise.allSettled([
         doh(d.root,"A"),doh(d.root,"AAAA"),doh(d.root,"MX"),doh(d.root,"TXT"),doh(d.root,"NS"),doh(d.root,"CAA"),doh("_dmarc."+d.root,"TXT")
       ]);
+      const labels=["A","AAAA","MX","TXT/SPF","NS","CAA","DMARC"];
+      const failedDns=labels.filter((_,i)=>settled[i].status==="rejected");
+      const val=(i:number)=>settled[i].status==="fulfilled"?(settled[i] as PromiseFulfilledResult<any>).value:{status:-1,answers:[]};
+      const [aRec,aaaa,mx,txt,ns,caa,dmarcTxt]=[0,1,2,3,4,5,6].map(val);
       const spf=parseSPF(datas(txt)); const dmarc=parseDMARC(datas(dmarcTxt));
-      if(!spf.present)add("spf","medium",`Missing SPF — ${d.root}`,spf.reason);
-      else if(spf.weak)add("spf","medium",`Weak SPF — ${d.root}`,spf.reason+" Record: "+spf.record);
-      if(!dmarc.present)add("dmarc","medium",`Missing DMARC — ${d.root}`,dmarc.reason);
-      else if(dmarc.weak)add("dmarc","low",`DMARC p=none — ${d.root}`,dmarc.reason);
-      if(!caa.answers.length)add("caa","low",`No CAA record — ${d.root}`,"Any CA may issue for this domain. CAA restricts issuers.");
+      if(settled[3].status==="fulfilled"){
+        if(!spf.present)add("spf","medium",`Missing SPF — ${d.root}`,spf.reason);
+        else if(spf.weak)add("spf","medium",`Weak SPF — ${d.root}`,spf.reason+" Record: "+spf.record);
+      }
+      if(settled[6].status==="fulfilled"){
+        if(!dmarc.present)add("dmarc","medium",`Missing DMARC — ${d.root}`,dmarc.reason+(dmarcTxt.status===3?" (_dmarc name does not exist — NXDOMAIN.)":""));
+        else if(dmarc.weak)add("dmarc","low",`DMARC p=none — ${d.root}`,dmarc.reason);
+      }
+      if(settled[5].status==="fulfilled"&&!caa.answers.length)add("caa","low",`No CAA record — ${d.root}`,"Any CA may issue for this domain. CAA restricts issuers.");
       if(hostNames.some(h=>h.startsWith("*.")))add("wildcard","info",`Wildcard certificate seen — *.${d.root}`,"Wildcard certs widen blast radius if a key leaks.");
       // RDAP expiry
-      let domainExpiry:string|undefined,registrar:string|undefined;
+      let domainExpiry:string|undefined,registrar:string|undefined,rdapOk=true;
       try{
-        const r=await fetch(`https://rdap.org/domain/${d.root}`,{headers:{accept:'application/rdap+json'}}); if(!r.ok)throw new Error('RDAP '+r.status); const j=await r.json();
+        const r=await fetchT(`https://rdap.org/domain/${d.root}`,{headers:{accept:'application/rdap+json'}},8000); if(!r.ok)throw new Error('RDAP '+r.status); const j=await r.json();
         domainExpiry=(j.events||[]).find((e:any)=>e.eventAction==="expiration")?.eventDate;
         registrar=(j.entities||[]).find((e:any)=>(e.roles||[]).includes("registrar"))?.vcardArray?.[1]?.find((x:any)=>x[0]==="fn")?.[3];
         const dd=daysUntil(domainExpiry); const sev=expirySeverity("domain",dd);
         if(sev&&dd!==null)add("domain-expiry",sev,`Domain expires in ${dd}d — ${d.root}`,`RDAP expiration ${fmt(domainExpiry)}. Renewal failure = total outage + takeover risk.`);
-      }catch{/* RDAP optional */}
+      }catch{rdapOk=false;/* expiry stays unknown, labelled below — never faked */}
       // Per-host DNS (cap 60 to be polite; label cap)
       const capped=hosts.slice(0,60);
       const checked=new Map<string,{a:string[];cname:string}>();
@@ -132,7 +161,7 @@ export default function App(){
           if(gone.state==="gone")findings.push({id:uid(),domain:d.root,host:old.host,kind:"disappeared",severity:"medium",title:`Disappeared — ${old.host}`,detail:"Missing from CT/DNS for 2 consecutive scans (grace applied). Confirm decommissioned, not hijacked or forgotten.",at});
           else findings.push({id:uid(),domain:d.root,host:old.host,kind:"missing-once",severity:"info",title:`Missing once — ${old.host}`,detail:"Single-observation label — one more miss before it is called gone.",at});
         }
-        const domains=s.domains.map(x=>x.root===d.root?{...x,lastScan:at,domainExpiry,registrar,spf:spf.record,dmarc:dmarc.record,caa:datas(caa).map(cleanTxt),ns:datas(ns),mx:datas(mx),sourceNote:`${source} + Cloudflare DoH + RDAP · ${hosts.length} hosts in CT${hosts.length>60?", DNS-checked first 60":""} · A ${datas(aRec).join(", ")||"—"} AAAA ${datas(aaaa).length}`}:x);
+        const domains=s.domains.map(x=>x.root===d.root?{...x,lastScan:at,domainExpiry,registrar,spf:spf.record,dmarc:dmarc.record,caa:datas(caa).map(cleanCaa),ns:datas(ns),mx:datas(mx),dnsFailed:failedDns,sourceNote:`${source} + Cloudflare DoH${rdapOk?" + RDAP":" · RDAP lookup failed/timed out, domain expiry unknown (not faked)"} · ${ctNote} · ${hosts.length} hosts in CT${hosts.length>60?", DNS-checked first 60":""}${failedDns.length?` · DNS checks failed (unknown, not missing): ${failedDns.join(", ")}`:""} · A ${datas(aRec).join(", ")||"—"} AAAA ${datas(aaaa).length}`}:x);
         // replace this domain's findings, keep suppressed flags by kind+host
         const suppressed=new Set(s.findings.filter(f=>f.domain===d.root&&f.suppressed).map(f=>f.kind+"|"+(f.host||"")));
         findings.forEach(f=>{if(suppressed.has(f.kind+"|"+(f.host||"")))f.suppressed=true});
@@ -140,25 +169,25 @@ export default function App(){
       });
       const high=findings.filter(f=>f.severity==="high").length;
       setMsg(`Scan done: ${hosts.length} hosts in CT, ${findings.length} findings (${high} high)${prevSnap?`, +${diff.added.length} new / −${diff.removed.length} removed vs last snapshot`:" — first snapshot saved, next scan diffs against it"}.`);
-      if(high)notify("SurfaceLedger: high findings",`${d.root}: ${high} high-severity finding(s).`);
-    }catch(e:any){setMsg("Scan failed: "+(e?.message||e)+" — nothing was faked; previous data kept.");}
+      if(high)notify("SurfaceMap: high findings",`${d.root}: ${high} high-severity finding(s).`);
+    }catch(e:any){setMsg("Scan failed for "+d.root+": "+(e?.message||e)+" — nothing was faked and no partial results were saved; "+(d.lastScan?"previous scan data kept.":"this domain is still \u201cNot scanned yet\u201d, not \u201cmissing records\u201d."));}
     setBusy("");
   }
 
   const report=()=>{
-    const lines=[`SurfaceLedger report — ${new Date().toLocaleString()}`,"Passive public sources only (CT logs, DNS-over-HTTPS, RDAP). No port scanning or probing.","",`Risk score ${risk.score}/100 (${risk.formula})`,`High ${risk.counts.high} · Medium ${risk.counts.medium} · Low ${risk.counts.low} · Info ${risk.counts.info}`,""];
-    state.domains.forEach(d=>{lines.push(`## ${d.root} owner=${d.owner||"—"} lastScan=${d.lastScan||"never"} expiry=${d.domainExpiry||"unknown"}`);lines.push(`SPF: ${d.spf||"missing"} | DMARC: ${d.dmarc||"missing"} | CAA: ${d.caa.join("; ")||"none"}`)});
+    const lines=[`SurfaceMap report — ${new Date().toLocaleString()}`,"Passive public sources only (CT logs, DNS-over-HTTPS, RDAP). No port scanning or probing.","",`Risk score ${risk.score}/100 (${risk.formula})`,`High ${risk.counts.high} · Medium ${risk.counts.medium} · Low ${risk.counts.low} · Info ${risk.counts.info}`,""];
+    state.domains.forEach(d=>{if(!isScanned(d)){lines.push(`## ${d.root} owner=${d.owner||"—"} — NOT SCANNED YET (SPF/DMARC/CAA/NS/MX/expiry/assets unknown, excluded from risk)`);return}lines.push(`## ${d.root} owner=${d.owner||"—"} lastScan=${d.lastScan} expiry=${d.domainExpiry||"unknown"}${isSampleDomain(d,state.assets)?" [SAMPLE]":""}`);lines.push(`SPF: ${d.spf||"missing"} | DMARC: ${d.dmarc||"missing"} | CAA: ${d.caa.join("; ")||"none"} | NS: ${d.ns.join(", ")||"none"} | MX: ${d.mx.join(", ")||"none"}`)});
     lines.push("","## Findings");state.findings.forEach(f=>lines.push(`[${f.severity.toUpperCase()}] ${f.title} — ${f.detail}${f.suppressed?" (suppressed)":""}`));
     lines.push("","## Assets");state.assets.forEach(a=>lines.push(`${a.host} ${a.state} owner=${a.owner||"—"} first=${fmt(a.firstSeen)} last=${fmt(a.lastSeen)} cname=${a.cname||"—"}`));
-    download("surfaceledger-report.txt",lines.join("\n"),"text/plain");
+    download("surfacemap-report.txt",lines.join("\n"),"text/plain");
   };
 
   return <div className="wrap">
     <header>
       <div className="logo" aria-hidden>◎</div>
-      <div className="grow"><h1>SURFACELEDGER</h1><p>What does the internet see of your company — forgotten subdomains, expiring certs, weak email DNS, new assets since last check?</p></div>
+      <div className="grow"><h1>SURFACEMAP</h1><p>What does the internet see of your company — forgotten subdomains, expiring certs, weak email DNS, new assets since last check?</p></div>
       <nav>
-        {(["map","assets","findings","vault"] as const).map(t=><button key={t} className={tab===t?"on":""} onClick={()=>setTab(t)}>{t==="map"?"Map Room":t==="assets"?"Assets":t==="findings"?`Findings (${state.findings.filter(f=>!f.suppressed).length})`:"Vault"}</button>)}
+        {(["map","assets","findings","vault"] as const).map(t=><button key={t} className={tab===t?"on":""} onClick={()=>setTab(t)}>{t==="map"?"Map Room":t==="assets"?"Assets":t==="findings"?`Findings (${riskFindings.filter(f=>!f.suppressed).length})`:"Vault"}</button>)}
       </nav>
     </header>
     <div className="contour" aria-hidden/>
@@ -167,10 +196,10 @@ export default function App(){
 
     {tab==="map"&&<>
       <section className="stats">
-        <div className="stat"><b>{risk.score}</b><span>risk /100</span><small>{risk.formula}</small></div>
-        <div className="stat high"><b>{risk.counts.high}</b><span>high</span><small>dangling · expired/≤7d cert · domain ≤30d</small></div>
-        <div className="stat med"><b>{risk.counts.medium}</b><span>medium</span><small>cert ≤30d · missing SPF/DMARC · gone</small></div>
-        <div className="stat"><b>{state.assets.filter(a=>a.state==="present").length}</b><span>assets present</span><small>{state.domains.length} domain(s) charted</small></div>
+        <div className="stat"><b>{scannedCount?risk.score:"—"}</b><span>risk /100</span><small>{scannedCount?risk.formula:"No domain scanned yet — risk is unknown, not zero."}{unscannedCount?` ${unscannedCount} unscanned domain(s) excluded.`:""}{hasSample?" Includes SAMPLE data.":""}</small></div>
+        <div className="stat high"><b>{scannedCount?risk.counts.high:"—"}</b><span>high</span><small>dangling · expired/≤7d cert · domain ≤30d</small></div>
+        <div className="stat med"><b>{scannedCount?risk.counts.medium:"—"}</b><span>medium</span><small>cert ≤30d · missing SPF/DMARC · gone</small></div>
+        <div className="stat"><b>{scannedCount?state.assets.filter(a=>a.state==="present").length:"—"}</b><span>assets present</span><small>{state.domains.length} domain(s) charted · {scannedCount} scanned · {unscannedCount} not scanned yet</small></div>
       </section>
       <section className="card">
         <h2>Chart a domain</h2>
@@ -178,8 +207,9 @@ export default function App(){
           <input placeholder="yourcompany.com" value={root} onChange={e=>setRoot(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addDomain()}/>
           <input placeholder="Owner (optional)" value={owner} onChange={e=>setOwner(e.target.value)}/>
           <button className="primary" onClick={addDomain}>Add domain</button>
-          {!state.domains.length&&<button onClick={()=>setState(sampleState())}>Load SAMPLE map</button>}
+          {!state.domains.length&&<button onClick={()=>setState(sampleState())}>Load SAMPLE map (demo data)</button>}
         </div>
+        {!state.domains.length&&<p className="empty">No domains charted yet. Add a domain you own above, then run its first passive scan — until then SPF/DMARC/CAA/assets are <b>unknown</b>, never shown as “missing”. Or load the SAMPLE map to see the shape of the data (clearly labelled, not your real surface).</p>}
         <label className="attest"><input type="checkbox" checked={attest} onChange={e=>setAttest(e.target.checked)}/> I own this domain or am authorized to monitor it. Passive public-source checks only.</label>
       </section>
       {state.domains.map(d=>{
@@ -187,22 +217,39 @@ export default function App(){
         const dFind=state.findings.filter(f=>f.domain===d.root&&!f.suppressed);
         const snaps=state.snapshots.filter(s=>s.domain===d.root);
         const lastDiff=snaps.length>=2?diffHosts(snaps[snaps.length-2].hosts,snaps[snaps.length-1].hosts):null;
+        const scanned=isScanned(d); const sample=isSampleDomain(d,state.assets);
+        const chip=(label:string,value:string,kind:string)=><span className={"chip "+kind} key={label}><b>{label}</b> {value}</span>;
         return <section className="card domain" key={d.root}>
-          <div className="row between"><h2>📍 {d.root}</h2><button className="primary" disabled={busy===d.root} onClick={()=>scan(d)}>{busy===d.root?"Scanning…":"Scan live (passive)"}</button></div>
-          <p className="meta">Owner {d.owner||"—"} · last scan {d.lastScan?new Date(d.lastScan).toLocaleString():"never"} · domain expiry {fmt(d.domainExpiry)}{daysUntil(d.domainExpiry)!==null?` (${daysUntil(d.domainExpiry)}d)`:""} {d.registrar?`· ${d.registrar}`:""}</p>
-          <p className="meta">SPF {d.spf||"missing"}<br/>DMARC {d.dmarc||"missing"}<br/>CAA {d.caa.join(" · ")||"none"} · NS {d.ns.join(", ")||"—"} · MX {d.mx.join(", ")||"—"}</p>
-          {d.sourceNote&&<p className="meta">{d.sourceNote}</p>}
-          <p className="meta">{dAssets.length} assets · {dFind.length} active findings · {snaps.length} snapshot(s){lastDiff?` · last diff +${lastDiff.added.length} new / −${lastDiff.removed.length} removed`:""}</p>
-          <div className="pins">{dAssets.slice(0,40).map(a=><span key={a.host} className={"pin "+a.state} title={`${a.host} ${a.state}`}>📍{a.host.replace("."+d.root,"")||"@"}</span>)}{dAssets.length>40&&<span className="pin">+{dAssets.length-40} more in Assets</span>}</div>
+          <div className="row between"><h2>📍 {d.root} {sample&&<span className="chip sample">SAMPLE</span>} {!scanned&&<span className="chip unscanned">{NOT_SCANNED}</span>}</h2><button className="primary" disabled={busy===d.root} onClick={()=>scan(d)}>{busy===d.root?"Scanning…":scanned?"Scan live again (passive)":"Scan live now (passive) →"}</button></div>
+          <p className="meta">Owner {d.owner||"—"} · {scanned?<>last scan {new Date(d.lastScan!).toLocaleString()} · domain expiry {d.domainExpiry?fmt(d.domainExpiry):"unknown (RDAP)"}{daysUntil(d.domainExpiry)!==null?` (${daysUntil(d.domainExpiry)}d)`:""} {d.registrar?`· ${d.registrar}`:""}</>:<>added {fmt(d.addedAt)} · never scanned</>}</p>
+          {!scanned?<>
+            <p className="notscanned"><b>{NOT_SCANNED}.</b> Nothing is known about this domain yet — SPF, DMARC, CAA, NS, MX, expiry and assets below are <b>unknown</b>, not missing or broken. It is excluded from the risk score and findings until its first scan completes.{dAssets.length?` ${dAssets.length} asset(s) were imported manually and are listed in Assets, but DNS has not been checked.`:""}</p>
+            <div className="chips">{["SPF","DMARC","CAA","NS","MX","Expiry","Assets"].map(l=>chip(l,NOT_SCANNED,"unscanned"))}</div>
+            <button className="primary cta" disabled={busy===d.root} onClick={()=>scan(d)}>{busy===d.root?"Scanning…":"Run first passive scan →"}</button>
+          </>:<>
+            <div className="chips">
+              {chip("SPF",d.dnsFailed?.includes("TXT/SPF")?"unknown (check failed)":d.spf?"present":"missing",d.dnsFailed?.includes("TXT/SPF")?"unscanned":d.spf?"ok":"warn")}
+              {chip("DMARC",d.dnsFailed?.includes("DMARC")?"unknown (check failed)":d.dmarc?"present":"missing",d.dnsFailed?.includes("DMARC")?"unscanned":d.dmarc?"ok":"warn")}
+              {chip("CAA",d.dnsFailed?.includes("CAA")?"unknown (check failed)":d.caa.length?"present":"none",d.dnsFailed?.includes("CAA")?"unscanned":d.caa.length?"ok":"warn")}
+              {chip("NS",d.ns.length?String(d.ns.length):"none",d.ns.length?"ok":"warn")}
+              {chip("MX",isNullMx(d.mx)?"none (null MX)":d.mx.length?String(d.mx.length):"none","neutral")}
+              {chip("Expiry",d.domainExpiry?fmt(d.domainExpiry):"unknown","neutral")}
+              {chip("Assets",String(dAssets.length),"neutral")}
+            </div>
+            <p className="meta mono">SPF {d.spf||"missing"}<br/>DMARC {d.dmarc||"missing"}<br/>CAA {d.caa.join(" · ")||"none"} · NS {d.ns.join(", ")||"none"} · MX {isNullMx(d.mx)?"none (null MX — accepts no mail)":d.mx.join(", ")||"none"}</p>
+            {d.sourceNote&&<p className="meta">{d.sourceNote}</p>}
+            <p className="meta">{dAssets.length} assets · {dFind.length} active findings · {snaps.length} snapshot(s){lastDiff?` · last diff +${lastDiff.added.length} new / −${lastDiff.removed.length} removed`:""}</p>
+            <div className="pins">{dAssets.slice(0,40).map(a=><span key={a.host} className={"pin "+a.state} title={`${a.host} ${a.state}`}>📍{a.host.replace("."+d.root,"")||"@"}{a.sample?" (SAMPLE)":""}</span>)}{dAssets.length>40&&<span className="pin">+{dAssets.length-40} more in Assets</span>}</div>
+          </>}
         </section>})}
-      {!!state.findings.length&&<section className="card"><h2>Top findings</h2>{[...state.findings].filter(f=>!f.suppressed).sort((a,b)=>({high:0,medium:1,low:2,info:3}[a.severity]-{high:0,medium:1,low:2,info:3}[b.severity])).slice(0,6).map(f=><p key={f.id}><span className={"sev "+f.severity}>{f.severity}</span> <b>{f.title}</b><br/><span className="meta">{f.detail}</span></p>)}<button onClick={()=>setTab("findings")}>All findings →</button></section>}
+      {!!riskFindings.length&&<section className="card"><h2>Top findings{hasSample?" (includes SAMPLE)":""}</h2>{[...riskFindings].filter(f=>!f.suppressed).sort((a,b)=>({high:0,medium:1,low:2,info:3}[a.severity]-{high:0,medium:1,low:2,info:3}[b.severity])).slice(0,6).map(f=><p key={f.id}><span className={"sev "+f.severity}>{f.severity}</span> <b>{f.title}</b><br/><span className="meta">{f.detail}</span></p>)}<button onClick={()=>setTab("findings")}>All findings →</button></section>}
     </>}
 
     {tab==="assets"&&<section className="card">
-      <h2>Asset ledger</h2>
+      <h2>Asset map</h2>
       <div className="row"><input placeholder="Search host or owner" value={q} onChange={e=>setQ(e.target.value)}/>
       {["all","present","missing-once","gone","new","investigating","ignored"].map(f=><button key={f} className={filter===f?"on":""} onClick={()=>setFilter(f)}>{f}</button>)}</div>
-      {!assets.length&&<p className="meta">No assets yet — chart a domain and Scan live, or import CSV in Vault.</p>}
+      {!assets.length&&<p className="empty">{state.domains.length&&!scannedCount?"No assets known yet — your domain(s) have not been scanned, so the asset list is unknown, not empty-and-safe. Run a first passive scan from the Map Room.":state.assets.length?"No assets match this search/filter.":"No assets yet — chart a domain and run its first passive scan, load the SAMPLE map, or import CSV in Vault."}</p>}
       <div className="tablewrap"><table><thead><tr><th>Host</th><th>State</th><th>First → last seen</th><th>A / CNAME</th><th>Cert</th><th>Owner / status / notes</th></tr></thead>
       <tbody>{assets.map(a=><tr key={a.domain+a.host}>
         <td className="mono">{a.host}{a.sample?" SAMPLE":""}</td>
@@ -220,8 +267,9 @@ export default function App(){
     {tab==="findings"&&<section className="card">
       <h2>Findings — transparent rules</h2>
       <p className="meta">High: dangling confirmed · cert expired/≤7d · domain ≤30d. Medium: cert ≤30d · missing SPF/DMARC · disappeared (2 misses). Low: DMARC p=none · missing CAA. Info: new subdomain · missing once · wildcard. Suppress keeps the rule visible but out of the score.</p>
-      {!state.findings.length&&<p className="meta">No findings yet — scan a domain.</p>}
-      {[...state.findings].sort((a,b)=>({high:0,medium:1,low:2,info:3}[a.severity]-{high:0,medium:1,low:2,info:3}[b.severity])).map(f=><div className={"finding "+(f.suppressed?"supp":"")} key={f.id}>
+      {unscannedCount>0&&<p className="notscanned"><b>{unscannedCount} domain(s) not scanned yet</b> — their findings are unknown and excluded from the risk score. “No findings” below never means an unscanned domain is clean.</p>}
+      {!riskFindings.length&&<p className="empty">{scannedCount?"No findings from scanned domain(s) — every checked rule passed, or findings are suppressed.":"No findings yet because nothing has been scanned. Run a first passive scan from the Map Room."}</p>}
+      {[...riskFindings].sort((a,b)=>({high:0,medium:1,low:2,info:3}[a.severity]-{high:0,medium:1,low:2,info:3}[b.severity])).map(f=><div className={"finding "+(f.suppressed?"supp":"")} key={f.id}>
         <span className={"sev "+f.severity}>{f.severity}</span> <b>{f.title}</b> <span className="meta">{fmt(f.at)}</span>
         <p>{f.detail}</p>
         <button onClick={()=>setState(s=>({...s,findings:s.findings.map(x=>x.id===f.id?{...x,suppressed:!x.suppressed}:x)}))}>{f.suppressed?"Unsuppress":"Suppress"}</button>
@@ -231,10 +279,10 @@ export default function App(){
     {tab==="vault"&&<section className="card">
       <h2>Vault — import / export / report</h2>
       <div className="row">
-        <button onClick={()=>download("surfaceledger-assets.csv",assetsToCsv(state.assets),"text/csv")}>Export assets CSV</button>
+        <button onClick={()=>download("surfacemap-assets.csv",assetsToCsv(state.assets),"text/csv")}>Export assets CSV</button>
         <button onClick={report}>Printable report (.txt)</button>
         <button onClick={()=>window.print()}>Print this view</button>
-        <button onClick={()=>download("surfaceledger-backup.json",JSON.stringify(state,null,2),"application/json")}>JSON backup</button>
+        <button onClick={()=>download("surfacemap-backup.json",JSON.stringify(state,null,2),"application/json")}>JSON backup</button>
         <label className="filebtn">Restore JSON<input type="file" accept=".json" hidden onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{setState({...empty,...JSON.parse(await f.text())});setMsg("Backup restored.")}catch{setMsg("That JSON did not parse.")}}}/></label>
       </div>
       <h3>Import assets CSV</h3>
@@ -243,10 +291,11 @@ export default function App(){
       <div className="row"><span className="meta">{importText?importAssets(importText,nowIso()).length+" valid row(s)":""}</span>
       <button className="primary" onClick={()=>{const rows=importAssets(importText,nowIso());if(!rows.length){setMsg("No valid asset rows found.");return}setState(s=>{const map=new Map(s.assets.map(a=>[a.domain+"|"+a.host,a]));rows.forEach(r=>map.set(r.domain+"|"+r.host,{...map.get(r.domain+"|"+r.host),...r}));const domains=[...s.domains];rows.forEach(r=>{if(!domains.some(d=>d.root===r.domain))domains.push({root:r.domain,owner:"",attested:true,addedAt:nowIso(),caa:[],ns:[],mx:[],sourceNote:"Imported via CSV"})});return {...s,assets:[...map.values()],domains}});setMsg(rows.length+" asset(s) imported.");setImportText("")}}>Import CSV</button></div>
       <h3>Snapshots</h3>
+      {!state.snapshots.length&&<p className="empty">No snapshots yet — a snapshot is saved after each completed scan, and the next scan diffs against it.</p>}
       {state.snapshots.slice(-10).reverse().map((s,i)=><p className="meta" key={i}>{s.domain} · {new Date(s.at).toLocaleString()} · {s.hosts.length} hosts</p>)}
       <h3>Alerts</h3><p className="meta">High findings notify while the app is open (Android + web). No background monitoring in v1 — closed time is simply not observed.</p>
-      <button className="danger" onClick={()=>{if(confirm("Clear all SurfaceLedger data on this device?"))setState(empty)}}>Clear all data</button>
+      <button className="danger" onClick={()=>{if(confirm("Clear all SurfaceMap data on this device?"))setState(empty)}}>Clear all data</button>
     </section>}
-    <footer>SurfaceLedger v0.1.0 · local-first, no login · passive public sources only · data stays on this device</footer>
+    <footer>SurfaceMap v0.1.0 · local-first, no login · passive public sources only · data stays on this device</footer>
   </div>;
 }

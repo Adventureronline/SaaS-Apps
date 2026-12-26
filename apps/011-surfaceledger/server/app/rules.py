@@ -43,7 +43,12 @@ def clean_txt(data: str) -> str:
 
 
 def parse_spf(txts: list[str]) -> dict:
-    rec = next((clean_txt(t) for t in txts if re.match(r"v=spf1\b", clean_txt(t), re.I)), None)
+    recs = [clean_txt(t) for t in txts if re.match(r"v=spf1\b", clean_txt(t), re.I)]
+    rec = recs[0] if recs else None
+    if len(recs) > 1:
+        return {"present": True, "record": rec, "all": None, "weak": True,
+                "reason": f"{len(recs)} SPF records published — receivers must "
+                          "treat SPF as invalid (permerror). Keep exactly one."}
     if not rec:
         return {"present": False, "record": "", "all": None, "weak": True,
                 "reason": "No SPF record — spoofing mail from this domain is easier."}
@@ -56,7 +61,13 @@ def parse_spf(txts: list[str]) -> dict:
 
 
 def parse_dmarc(txts: list[str]) -> dict:
-    rec = next((clean_txt(t) for t in txts if re.match(r"v=DMARC1\b", clean_txt(t), re.I)), None)
+    recs = [clean_txt(t) for t in txts if re.match(r"v=DMARC1\b", clean_txt(t), re.I)]
+    rec = recs[0] if recs else None
+    if len(recs) > 1:
+        return {"present": True, "record": rec, "p": None, "sp": None, "pct": None,
+                "weak": True,
+                "reason": f"{len(recs)} DMARC records published — receivers ignore "
+                          "DMARC when more than one exists. Keep exactly one."}
     if not rec:
         return {"present": False, "record": "", "p": None, "sp": None, "pct": None,
                 "weak": True,
@@ -174,15 +185,20 @@ def build_findings(domain: str, dns: dict, rdap: dict, assets: list[dict],
                          "detail": detail, "host": host, "domain": domain})
 
     spf, dmarc = dns["spf"], dns["dmarc"]
-    if not spf["present"]:
+    failed = set(dns.get("failed") or [])  # failed lookup = unknown, never "missing"
+    if "TXT/SPF" in failed:
+        pass
+    elif not spf["present"]:
         add("medium", "spf-missing", "Missing SPF", spf["reason"])
     elif spf["weak"]:
         add("medium", "spf-weak", "Weak SPF", spf["reason"])
-    if not dmarc["present"]:
+    if "DMARC" in failed:
+        pass
+    elif not dmarc["present"]:
         add("medium", "dmarc-missing", "Missing DMARC", dmarc["reason"])
     elif dmarc["weak"]:
         add("low", "dmarc-none", "DMARC p=none", dmarc["reason"])
-    if not dns.get("caa"):
+    if "CAA" not in failed and not dns.get("caa"):
         add("low", "caa-missing", "Missing CAA",
             "No CAA record — any CA may issue certificates for this domain.")
 
@@ -220,3 +236,8 @@ def build_findings(domain: str, dns: dict, rdap: dict, assets: list[dict],
         add("info", "missing-once", "Missing once",
             f"{host} absent this scan; labelled, not alarmed (2-miss grace).", host=host)
     return findings
+
+
+def is_null_mx(mx: list[str]) -> bool:
+    """Null MX (RFC 7505): "0 ." = domain accepts no mail."""
+    return bool(mx) and all(re.match(r"^\s*0\s+\.\s*$", m) for m in mx)

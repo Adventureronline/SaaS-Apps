@@ -1,4 +1,4 @@
--- SurfaceLedger server schema (PostgreSQL).
+-- SurfaceMap server schema (PostgreSQL).
 -- Snapshot model: every scan is a snapshot; diffs compare consecutive scans
 -- of the same domain. asset_state carries the 2-miss grace across scans.
 

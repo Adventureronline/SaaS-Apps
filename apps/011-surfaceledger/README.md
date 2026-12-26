@@ -1,14 +1,18 @@
-# SurfaceLedger — External Attack Surface Monitor (App #11, O33)
+# SurfaceMap — External Attack Surface Monitor (App #11, O33)
 
 **What does the internet see of your company — forgotten subdomains, expiring
 certs, weak email DNS, new assets since last check?**
 
 A marketing microsite from 2023 still points at a deleted cloud app. Anyone can
-claim that name and serve content on your subdomain. SurfaceLedger charts your
+claim that name and serve content on your subdomain. SurfaceMap charts your
 external surface passively and diffs it scan to scan, so new and vanished
 assets surface before attackers find them.
 
 ## Download
+
+Renamed from SurfaceLedger to SurfaceMap (2026-12-26). The downloadable
+builds below are still the previous v0.1.0 release under the old name/tag;
+a SurfaceMap-named release has not been cut yet.
 
 - Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/app-debug.apk)
 - Windows: [SurfaceLedger_0.1.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/SurfaceLedger_0.1.0_x64-setup.exe) (MSI also on the [release page](https://github.com/Adventureronline/SaaS-Apps/releases/tag/surfaceledger-v0.1.0))
@@ -19,10 +23,14 @@ Unsigned free builds — SmartScreen / unknown-apps warnings expected
 ## How it works
 
 Add a root domain you own or are authorized to monitor (attestation required),
-then **Scan live (passive)**. From this device only, using public sources:
+then **Scan live now (passive)**. Until that first scan completes the
+domain shows **“Not scanned yet”** for SPF/DMARC/CAA/NS/MX/expiry/assets —
+unknown, never “missing” — and it is excluded from the risk score and
+findings. A failed scan saves no partial results and says so. From this device only, using public sources:
 
-- **Certificate Transparency** (Cert Spotter primary, crt.sh fallback) —
-  subdomain inventory with first/last seen, wildcard flags, latest cert expiry.
+- **Certificate Transparency** (Cert Spotter primary, paginated up to
+  400 issuances with complete/capped label; crt.sh fallback) — subdomain
+  inventory with first/last seen, wildcard flags, latest cert expiry.
 - **DNS-over-HTTPS** (Cloudflare) — A/AAAA/MX/TXT/NS/CAA, SPF + DMARC parsing,
   per-host A/CNAME (first 60 hosts, labelled).
 - **RDAP** — domain expiry + registrar.
@@ -46,14 +54,23 @@ backup/restore, printable report, high-finding alerts while the app is open.
 - Dangling-CNAME is a heuristic with a confidence label — NXDOMAIN alone is
   not proof a cloud resource is claimable. Verify with the provider.
 - Cert expiry is the latest *issued* cert in CT, not necessarily the one served.
-- RDAP may be blocked by some registries; expiry then shows unknown, never faked.
+- RDAP may be blocked/slow for some registries (e.g. .in timed out in the
+  2026-12-26 audit); expiry then shows unknown, never faked. A failed DNS
+  check likewise shows unknown, never a missing-record finding.
+- Very large domains hit the 400-issuance CT cap (google.com: 445 hosts,
+  labelled capped) — older hosts may be beyond it and diffs can churn.
+  Live audit: `docs/live-audit-2026-12-26.txt`.
 - No background monitoring in v1; alerts fire while the app is open.
+- SAMPLE map data is labelled SAMPLE everywhere and never presented as a
+  real scan of your domain.
 - Local-first, no login. Data stays on this device; JSON moves PC ↔ phone.
 
 ## Verified
 
-- Tests: 10/10 vitest (domain, SPF/DMARC, dangling tiers, diff + 2-miss grace,
-  expiry severity, risk score, CT extract, CSV roundtrip/formula guard).
+- Tests: 16/16 vitest (domain, SPF/DMARC, dangling tiers, diff + 2-miss grace,
+  expiry severity, risk score, CT extract, CSV roundtrip/formula guard,
+  not-scanned state excluded from risk, SAMPLE labelling, null MX,
+  multiple SPF/DMARC invalid, split-string SPF, CAA display).
 - Live proof: `docs/live-surface-proof.txt` (`node scripts/surface-proof.mjs`),
   2026-12-26 — example.com 12 issuances/3 hosts, SPF `-all`, DMARC `p=reject`,
   expiry 2027-08-13; github.com 77 issuances/58 hosts, DMARC `p=quarantine`,

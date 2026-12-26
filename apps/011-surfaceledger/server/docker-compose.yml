@@ -6,20 +6,20 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql://surfaceledger:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/surfaceledger
+      DATABASE_URL: postgresql://surfacemap:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/surfacemap
     depends_on:
       postgres:
         condition: service_healthy
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: surfaceledger
+      POSTGRES_USER: surfacemap
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
-      POSTGRES_DB: surfaceledger
+      POSTGRES_DB: surfacemap
     volumes:
       - pg-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U surfaceledger"]
+      test: ["CMD-SHELL", "pg_isready -U surfacemap"]
       interval: 3s
       timeout: 3s
       retries: 10

@@ -2,7 +2,7 @@ export type Severity = 'high'|'medium'|'low'|'info';
 export interface Finding { id:string; domain:string; host?:string; kind:string; severity:Severity; title:string; detail:string; at:string; suppressed?:boolean }
 export interface Asset { host:string; domain:string; firstSeen:string; lastSeen:string; misses:number; state:'present'|'missing-once'|'gone'; owner:string; status:'new'|'known'|'investigating'|'ignored'; notes:string; a:string[]; cname:string; certNotAfter?:string; issuer?:string; sample?:boolean }
 export interface Snapshot { domain:string; at:string; hosts:string[] }
-export interface DomainInfo { root:string; owner:string; attested:boolean; addedAt:string; lastScan?:string; domainExpiry?:string; registrar?:string; spf?:string; dmarc?:string; caa:string[]; ns:string[]; mx:string[]; sourceNote?:string }
+export interface DomainInfo { root:string; owner:string; attested:boolean; addedAt:string; lastScan?:string; domainExpiry?:string; registrar?:string; spf?:string; dmarc?:string; caa:string[]; ns:string[]; mx:string[]; sourceNote?:string; dnsFailed?:string[] }
 export const uid = () => Math.random().toString(36).slice(2,10);
 export function normalizeDomain(input:string):string{
   let s=input.trim().toLowerCase().replace(/^https?:\/\//,'').split('/')[0].split(':')[0].replace(/\.$/,'');
@@ -15,14 +15,18 @@ export function isValidDomain(s:string):boolean{
 }
 export function cleanTxt(data:string):string{ return data.replace(/^"|"$/g,'').replace(/" "/g,''); }
 export function parseSPF(txts:string[]){
-  const rec=txts.map(cleanTxt).find(t=>/^v=spf1\b/i.test(t));
+  const allRecs=txts.map(cleanTxt).filter(t=>/^v=spf1\b/i.test(t));
+  const rec=allRecs[0];
+  if(allRecs.length>1) return {present:true,record:rec,all:null as string|null,weak:true,reason:`${allRecs.length} SPF records published — receivers must treat SPF as invalid (permerror). Keep exactly one.`};
   if(!rec) return {present:false,record:'',all:null as string|null,weak:true,reason:'No SPF record — spoofing mail from this domain is easier.'};
   const m=rec.match(/([+\-~?])all\b/); const all=m?m[1]+'all':null;
   const weak = all==='+all'||all==='?all'||all===null;
   return {present:true,record:rec,all,weak,reason: weak?`SPF ends ${all??'with no all mechanism'} — too permissive.`:`SPF ends ${all}.`};
 }
 export function parseDMARC(txts:string[]){
-  const rec=txts.map(cleanTxt).find(t=>/^v=DMARC1\b/i.test(t));
+  const allRecs=txts.map(cleanTxt).filter(t=>/^v=DMARC1\b/i.test(t));
+  const rec=allRecs[0];
+  if(allRecs.length>1) return {present:true,record:rec,p:null as string|null,sp:null as string|null,pct:null as number|null,weak:true,reason:`${allRecs.length} DMARC records published — receivers ignore DMARC when more than one exists. Keep exactly one.`};
   if(!rec) return {present:false,record:'',p:null as string|null,sp:null as string|null,pct:null as number|null,weak:true,reason:'No DMARC record — spoofed mail has no policy or reporting.'};
   const tag=(k:string)=>{const m=rec.match(new RegExp(`(?:^|;)\\s*${k}=([^;]+)`,'i'));return m?m[1].trim().toLowerCase():null};
   const p=tag('p'), sp=tag('sp'); const pctRaw=tag('pct'); const pct=pctRaw?parseInt(pctRaw,10):100;
@@ -105,3 +109,24 @@ export function importAssets(text:string,now:string):Asset[]{
     return {host,domain,firstSeen:r.first_seen||now,lastSeen:r.last_seen||now,misses:parseInt(r.misses||'0',10)||0,state:(['present','missing-once','gone'].includes(r.state)?r.state:'present') as Asset['state'],owner:r.owner||'',status:(['new','known','investigating','ignored'].includes(r.status)?r.status:'known') as Asset['status'],notes:r.notes||'',a:(r.a_records||'').split(/\s+/).filter(Boolean),cname:r.cname||'',certNotAfter:r.cert_not_after||undefined,issuer:r.issuer||undefined};
   }).filter(a=>isValidDomain(a.host.replace(/^\*\./,'')));
 }
+
+/** A domain counts as scanned only after a completed live scan (lastScan set).
+ * Before that, SPF/DMARC/CAA/NS/MX/expiry/assets are unknown — never "missing". */
+export function isScanned(d:DomainInfo):boolean{ return !!d.lastScan; }
+export function isSampleDomain(d:DomainInfo,assets:Asset[]=[]):boolean{
+  return (d.sourceNote||'').startsWith('SAMPLE') || assets.some(a=>a.domain===d.root&&a.sample);
+}
+/** Findings that may count toward risk: only from scanned domains.
+ * Unscanned domains have unknown posture, so they contribute nothing. */
+export function findingsForRisk(findings:Finding[],domains:DomainInfo[]):Finding[]{
+  const scanned=new Set(domains.filter(isScanned).map(d=>d.root));
+  return findings.filter(f=>scanned.has(f.domain));
+}
+export const NOT_SCANNED='Not scanned yet';
+
+/** Null MX (RFC 7505): "0 ." means the domain accepts no mail — not 1 mail server. */
+export function isNullMx(mx:string[]):boolean{
+  return mx.length>0 && mx.every(m=>/^\s*0\s+\.\s*$/.test(m));
+}
+/** DoH CAA data looks like: 0 issue "letsencrypt.org" — strip quotes for display. */
+export function cleanCaa(data:string):string{ return data.replace(/"/g,'').trim(); }
