@@ -2,34 +2,285 @@ export type Doc={id:string;title:string;type:string;system:string;owner:string;a
 export type Finding={id:string;kind:string;severity:'high'|'medium'|'low';detail:string}
 export const TYPES=['AI Policy','DPIA','Model Card','Risk Assessment','Data Processing Record','Incident Plan','Transparency Notice','Human Oversight Plan']
 export const REQUIRED=['Model Card','DPIA','Risk Assessment','Transparency Notice','Human Oversight Plan']
-export const FRAMEWORKS:Record<string,string[]>={'EU AI Act':['Risk classification','Technical documentation','Record-keeping / logs','Transparency to users','Human oversight','Accuracy & robustness','Data governance'],'NIST AI RMF':['Govern','Map','Measure','Manage'],'ISO 42001':['AI management system','AI policy','Risk & impact assessment','Lifecycle controls','Monitoring & review'],'Internal':['Owner assigned','Approved','Evidence linked','Review date set']}
-export const daysTo=(d:string,now=new Date())=>d?Math.ceil((new Date(d+'T00:00:00').getTime()-new Date(now.toDateString()).getTime())/864e5):9999
+export const FRAMEWORKS:Record<string,string[]>={
+ 'EU AI Act':[
+  'Art. 6 — Risk classification (high-risk determination)',
+  'Art. 9 — Risk management system',
+  'Art. 10 — Data and data governance',
+  'Art. 11 — Technical documentation',
+  'Art. 12 — Record-keeping (automatic logs)',
+  'Art. 13 — Transparency & instructions for deployers',
+  'Art. 14 — Human oversight',
+  'Art. 15 — Accuracy, robustness & cybersecurity',
+  'Art. 26 — Deployer obligations',
+  'Art. 27 — Fundamental rights impact assessment (where applicable)',
+  'Art. 50 — Transparency to users (AI disclosure)',
+  'Art. 72/73 — Post-market monitoring & serious-incident reporting'],
+ 'GDPR':[
+  'Art. 5 — Processing principles & accountability',
+  'Art. 6 — Lawful basis for processing',
+  'Art. 25 — Data protection by design & default',
+  'Art. 30 — Records of processing activities',
+  'Art. 32 — Security of processing',
+  'Art. 35 — Data protection impact assessment (DPIA)',
+  'Art. 36 — Prior consultation (where required)'],
+ 'NIST AI RMF':[
+  'GOVERN 1–6 — Policies, accountability & culture',
+  'MAP 1–5 — Context, categorisation & impacts',
+  'MEASURE 1–4 — Methods, evaluation & tracking',
+  'MANAGE 1–4 — Prioritised response, monitoring & incidents'],
+ 'ISO 42001':[
+  'Clause 5.2 / A.2 — AI policy',
+  'Clause 6.1.2 — AI risk assessment',
+  'Clause 6.1.4 / A.5 — AI system impact assessment',
+  'A.6 — AI system life cycle',
+  'A.7 — Data for AI systems',
+  'A.8 — Information for interested parties',
+  'A.9 — Use of AI systems',
+  'A.10 — Third-party & customer relationships',
+  'Clause 9 — Monitoring, measurement & review',
+  'Clause 10 — Continual improvement'],
+ 'Internal':['Owner assigned','Approved','Evidence linked','Review date set']}
+/** What each checklist is — and is not. Applicability is never automatic. */
+export const FRAMEWORK_NOTES:Record<string,string>={
+ 'EU AI Act':'Regulation (EU) 2024/1689. Arts. 9–15 are the high-risk requirements (Chapter III, Section 2); which articles apply, and from when, depends on the system classification (Art. 6) and your role (provider vs deployer). A DPIA is a GDPR duty, not an AI Act article.',
+ 'GDPR':'Regulation (EU) 2016/679. Art. 35 DPIAs are required only where processing is likely to result in high risk to individuals — not for every AI system.',
+ 'NIST AI RMF':'NIST AI 100-1, AI RMF 1.0 — a voluntary framework: 4 functions, 19 categories, 72 subcategories. GOVERN is cross-cutting; MAP / MEASURE / MANAGE repeat per system across its life cycle.',
+ 'ISO 42001':'ISO/IEC 42001:2023 AI management system. Clauses 4–10 are the management-system requirements; Annex A (A.2–A.10, 38 controls) is a reference set applied or excluded via risk assessment and the Statement of Applicability — not a mandatory checklist.',
+ 'Internal':'Your own register hygiene checks. No external authority.'}
+const CONTROL_ALIASES:Record<string,string>={
+ 'risk classification':'Art. 6 — Risk classification (high-risk determination)',
+ 'technical documentation':'Art. 11 — Technical documentation',
+ 'record-keeping / logs':'Art. 12 — Record-keeping (automatic logs)',
+ 'record-keeping':'Art. 12 — Record-keeping (automatic logs)',
+ 'transparency to users':'Art. 50 — Transparency to users (AI disclosure)',
+ 'human oversight':'Art. 14 — Human oversight',
+ 'accuracy & robustness':'Art. 15 — Accuracy, robustness & cybersecurity',
+ 'data governance':'Art. 10 — Data and data governance',
+ 'govern':'GOVERN 1–6 — Policies, accountability & culture',
+ 'map':'MAP 1–5 — Context, categorisation & impacts',
+ 'measure':'MEASURE 1–4 — Methods, evaluation & tracking',
+ 'manage':'MANAGE 1–4 — Prioritised response, monitoring & incidents',
+ 'ai policy':'Clause 5.2 / A.2 — AI policy',
+ 'ai management system':'Clause 9 — Monitoring, measurement & review',
+ 'risk & impact assessment':'Clause 6.1.4 / A.5 — AI system impact assessment',
+ 'lifecycle controls':'A.6 — AI system life cycle',
+ 'monitoring & review':'Clause 9 — Monitoring, measurement & review'}
+const normKey=(s:string)=>s.trim().toLowerCase().replace(/\s+/g,' ')
+/** Map a typed/imported control label to the canonical checklist label when known. */
+export function canonicalControl(framework:string,control:string):string{
+ const c=control.trim();if(!c)return c
+ const list=FRAMEWORKS[framework]||[]
+ const exact=list.find(x=>normKey(x)===normKey(c));if(exact)return exact
+ const alias=CONTROL_ALIASES[normKey(c)]
+ if(alias&&list.includes(alias))return alias
+ // Accept a bare article/function reference, e.g. "Art. 14" or "A.6".
+ const byRef=list.find(x=>normKey(x).startsWith(normKey(c)+' ')||normKey(x).startsWith(normKey(c)+' —'))
+ return byRef||c}
+export function canonicalFramework(name:string):string{
+ const n=normKey(name)
+ if(!n)return'EU AI Act'
+ if(n.includes('gdpr')||n.includes('general data protection'))return'GDPR'
+ if(n.includes('nist'))return'NIST AI RMF'
+ if(n.includes('42001')||n.startsWith('iso'))return'ISO 42001'
+ if(n.includes('internal'))return'Internal'
+ if(n.includes('ai act')||n==='eu')return'EU AI Act'
+ return name.trim()}
+/** Approved, in-date, gate-complete documents covering one framework control. */
+export function frameworkCoverage(docs:Doc[],framework:string,control:string,now=new Date()):number{
+ return docs.filter(d=>canonicalFramework(d.framework)===framework&&
+  canonicalControl(framework,d.control)===control&&d.status==='approved'&&canApprove(d,now)).length}
+
+/** Strict YYYY-MM-DD calendar-date check (rejects 2026-02-31, 26/12/2026, blanks). */
+export function isValidDate(d:string):boolean{
+ const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec((d||'').trim());if(!m)return false
+ const y=+m[1],mo=+m[2],da=+m[3];if(mo<1||mo>12||da<1||da>31)return false
+ const dt=new Date(Date.UTC(y,mo-1,da))
+ return dt.getUTCFullYear()===y&&dt.getUTCMonth()===mo-1&&dt.getUTCDate()===da}
+/** Days until expiry. NaN for missing/invalid — never silently "far future". */
+export const daysTo=(d:string,now=new Date()):number=>{
+ if(!isValidDate(d))return NaN
+ const [y,mo,da]=d.trim().split('-').map(Number)
+ const start=Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())
+ return Math.round((Date.UTC(y,mo-1,da)-start)/864e5)}
+export const isInDate=(d:Doc,now=new Date())=>isValidDate(d.expiry)&&daysTo(d.expiry,now)>=0
+export const isSample=(d:Doc)=>d.id.startsWith('sample-')||/^sample\b/i.test(d.title.trim())
+export function expiryLabel(d:Doc,now=new Date()):string{
+ if(!d.expiry.trim())return'No expiry / review date set'
+ if(!isValidDate(d.expiry))return`Invalid expiry date "${d.expiry}" — use YYYY-MM-DD`
+ const n=daysTo(d.expiry,now)
+ return n<0?`Expired ${-n}d ago (${d.expiry})`:n===0?`Expires today (${d.expiry})`:`Expires in ${n}d (${d.expiry})`}
+
+export type EvidenceCheck={ok:boolean;reason?:string;warning?:string}
+/**
+ * Evidence-link validation. Checks the link is a well-formed http(s) URL
+ * with a real host and no embedded credentials. It does NOT fetch the link:
+ * a valid URL proves a link was recorded, not that the document behind it
+ * exists, is current, or says what the register claims.
+ */
+export function validateEvidence(raw:string):EvidenceCheck{
+ const s=(raw||'').trim()
+ if(!s)return{ok:false,reason:'an evidence link'}
+ if(/\s/.test(s))return{ok:false,reason:'an evidence link without spaces'}
+ let u:URL;try{u=new URL(s)}catch{return{ok:false,reason:'a valid evidence URL (https://…)'}}
+ if(u.protocol!=='http:'&&u.protocol!=='https:')
+  return{ok:false,reason:'an http(s) evidence link (other schemes are not accepted)'}
+ if(!u.hostname)return{ok:false,reason:'an evidence link with a host name'}
+ if(u.username||u.password)
+  return{ok:false,reason:'an evidence link without embedded credentials (user:password@…)'}
+ const host=u.hostname.toLowerCase()
+ if(host==='example.com'||host.endsWith('.example.com')||host==='example.org'||host==='example.net'||
+    /\.(invalid|test|example)$/.test(host))
+  return{ok:true,warning:'placeholder/reserved domain — replace with the real document link'}
+ if(host==='localhost'||host==='127.0.0.1'||host==='::1')
+  return{ok:true,warning:'localhost link — only reachable on this device'}
+ if(u.protocol==='http:')return{ok:true,warning:'plain http link — prefer https for evidence'}
+ return{ok:true}}
+const isUrl=(s:string)=>validateEvidence(s).ok
+/** Approval gate: every reason a document may not be approved right now. Empty = may approve. */
+export function approvalBlockers(d:Doc,now=new Date()):string[]{
+ const out:string[]=[]
+ if(!d.title.trim())out.push('a title')
+ if(!d.system.trim())out.push('an AI system')
+ if(!d.owner.trim())out.push('a named owner')
+ if(!d.approver.trim())out.push('a named approver')
+ const ev=validateEvidence(d.evidence);if(!ev.ok&&ev.reason)out.push(ev.reason)
+ if(!d.expiry.trim())out.push('an expiry / review date')
+ else if(!isValidDate(d.expiry))out.push('a valid expiry date (YYYY-MM-DD)')
+ else if(daysTo(d.expiry,now)<0)out.push('an in-date expiry (this document is expired — review it first)')
+ return out}
+export const canApprove=(d:Doc,now=new Date())=>approvalBlockers(d,now).length===0
+
 export function findings(docs:Doc[],now=new Date()):Finding[]{const out:Finding[]=[]
  for(const d of docs){const n=daysTo(d.expiry,now)
-  if(n<0)out.push({id:d.id+'-exp',kind:'Expired document',severity:'high',detail:`${d.title} (${d.system}) expired ${-n}d ago — review and re-approve`})
+  if(!d.expiry.trim())out.push({id:d.id+'-noexp',kind:'No expiry date',severity:'medium',detail:`${d.title} has no expiry / review date — it can never be shown to be in date`})
+  else if(!isValidDate(d.expiry))out.push({id:d.id+'-badexp',kind:'Invalid expiry date',severity:'high',detail:`${d.title} has an unreadable expiry "${d.expiry}" — fix it to YYYY-MM-DD`})
+  else if(n<0)out.push({id:d.id+'-exp',kind:'Expired document',severity:'high',detail:`${d.title} (${d.system||'no system'}) expired ${-n}d ago — review and re-approve`})
   else if(n<=30)out.push({id:d.id+'-soon',kind:'Expiring ≤30d',severity:'medium',detail:`${d.title} expires in ${n}d (${d.expiry})`})
   if(d.status!=='approved')out.push({id:d.id+'-draft',kind:'Not approved',severity:'medium',detail:`${d.title} is ${d.status} — not evidence until approved`})
-  if(!d.owner)out.push({id:d.id+'-owner',kind:'No owner',severity:'high',detail:`${d.title} has no owner`})
-  if(!d.approver)out.push({id:d.id+'-appr',kind:'No approver',severity:'medium',detail:`${d.title} has no approver named`})
-  if(!d.evidence)out.push({id:d.id+'-ev',kind:'No evidence link',severity:'medium',detail:`${d.title} has no evidence/document link`})}
- const systems=[...new Set(docs.map(d=>d.system).filter(Boolean))]
+  else{const b=approvalBlockers(d,now).filter(x=>!x.startsWith('an in-date expiry'));if(b.length)out.push({id:d.id+'-gate',kind:'Approved but incomplete',severity:'high',detail:`${d.title} is marked approved but is missing ${b.join(', ')}`})}
+  if(!d.owner.trim())out.push({id:d.id+'-owner',kind:'No owner',severity:'high',detail:`${d.title} has no owner`})
+  if(!d.approver.trim())out.push({id:d.id+'-appr',kind:'No approver',severity:'medium',detail:`${d.title} has no approver named`})
+  if(!d.evidence.trim())out.push({id:d.id+'-ev',kind:'No evidence link',severity:'medium',detail:`${d.title} has no evidence/document link`})
+  else{const ev=validateEvidence(d.evidence)
+   if(!ev.ok)out.push({id:d.id+'-evbad',kind:'Evidence link invalid',severity:'medium',detail:`${d.title} needs ${ev.reason}`})
+   else if(ev.warning&&!isSample(d))out.push({id:d.id+'-evwarn',kind:'Evidence link warning',severity:'low',detail:`${d.title}: ${ev.warning}`})}}
+ const systems=[...new Set(docs.map(d=>d.system.trim()).filter(Boolean))]
  for(const s of systems)for(const t of REQUIRED)
-  if(!docs.some(d=>d.system===s&&d.type===t&&d.status==='approved'&&daysTo(d.expiry,now)>=0))
+  if(!docs.some(d=>d.system.trim()===s&&d.type===t&&d.status==='approved'&&canApprove(d,now)))
    out.push({id:s+'-'+t,kind:'Missing required document',severity:'high',detail:`${s}: no approved, in-date ${t}`})
  return out.sort((a,b)=>({high:0,medium:1,low:2}[a.severity]-{high:0,medium:1,low:2}[b.severity]))}
-export function coverage(docs:Doc[],now=new Date()){const systems=[...new Set(docs.map(d=>d.system).filter(Boolean))]
+export function coverage(docs:Doc[],now=new Date()){const systems=[...new Set(docs.map(d=>d.system.trim()).filter(Boolean))]
  const total=systems.length*REQUIRED.length
- const have=systems.reduce((n,s)=>n+REQUIRED.filter(t=>docs.some(d=>d.system===s&&d.type===t&&d.status==='approved'&&daysTo(d.expiry,now)>=0)).length,0)
+ const have=systems.reduce((n,s)=>n+REQUIRED.filter(t=>docs.some(d=>d.system.trim()===s&&d.type===t&&d.status==='approved'&&canApprove(d,now))).length,0)
  return{systems:systems.length,have,total,pct:total?Math.round(have/total*100):0}}
-export const guard=(s:string)=>/^[=+\-@]/.test(s)?"'"+s:s
-const split=(l:string)=>l.split(',').map(s=>s.trim())
-export function parseCsv(text:string):Doc[]{const lines=text.trim().split(/\r?\n/);if(lines.length<2)return[]
- const h=split(lines[0]).map(s=>s.toLowerCase());const ix=(...n:string[])=>h.findIndex(x=>n.includes(x))
- const ti=ix('title','document','name'),ty=ix('type'),si=ix('system','ai system','model'),oi=ix('owner'),ai=ix('approver'),sti=ix('status'),fi=ix('framework'),ci=ix('control'),ei=ix('evidence','link','url'),exi=ix('expiry','expires','review date')
- return lines.slice(1).filter(Boolean).map((l,i)=>{const c=split(l);return{id:Date.now()+'-'+i,title:c[ti]||'',type:ty>=0?c[ty]:'AI Policy',system:si>=0?c[si]:'',owner:oi>=0?c[oi]:'',approver:ai>=0?c[ai]:'',status:sti>=0?c[sti].toLowerCase():'draft',framework:fi>=0?c[fi]:'EU AI Act',control:ci>=0?c[ci]:'',evidence:ei>=0?c[ei]:'',expiry:exi>=0?c[exi]:''}}).filter(d=>d.title)}
-export function docsCsv(docs:Doc[]):string{return['title,type,system,owner,approver,status,framework,control,evidence,expiry',...docs.map(d=>[d.title,d.type,d.system,d.owner,d.approver,d.status,d.framework,d.control,d.evidence,d.expiry].map(v=>guard(String(v))).join(','))].join('\n')}
-export const sample:Doc[]=[
- {id:'s1',title:'Support Copilot Model Card v2',type:'Model Card',system:'Support Copilot',owner:'ML Lead',approver:'CTO',status:'approved',framework:'EU AI Act',control:'Technical documentation',evidence:'https://example.com/model-card',expiry:'2027-06-30'},
- {id:'s2',title:'Support Copilot DPIA',type:'DPIA',system:'Support Copilot',owner:'DPO',approver:'',status:'draft',framework:'EU AI Act',control:'Data governance',evidence:'',expiry:'2026-12-20'},
- {id:'s3',title:'Company AI Use Policy',type:'AI Policy',system:'',owner:'',approver:'CEO',status:'approved',framework:'ISO 42001',control:'AI policy',evidence:'https://example.com/ai-policy',expiry:'2027-01-15'},
- {id:'s4',title:'Hiring Screener Risk Assessment',type:'Risk Assessment',system:'Hiring Screener',owner:'HR Lead',approver:'Legal',status:'approved',framework:'EU AI Act',control:'Risk classification',evidence:'https://example.com/risk',expiry:'2026-11-01'}]
+
+export type DocFilter={q?:string;system?:string;status?:string;type?:string;framework?:string;sort?:string}
+export function filterDocs(docs:Doc[],f:DocFilter,now=new Date()):Doc[]{
+ const q=(f.q||'').trim().toLowerCase()
+ const out=docs.filter(d=>
+  (!q||[d.title,d.type,d.system,d.owner,d.approver,d.framework,d.control,d.status].join(' ').toLowerCase().includes(q))&&
+  (!f.system||d.system===f.system)&&(!f.type||d.type===f.type)&&(!f.framework||d.framework===f.framework)&&
+  (!f.status||(f.status==='expired'?isValidDate(d.expiry)&&daysTo(d.expiry,now)<0:
+    f.status==='expiring'?isValidDate(d.expiry)&&daysTo(d.expiry,now)>=0&&daysTo(d.expiry,now)<=30:
+    f.status==='invalid-date'?!isValidDate(d.expiry):d.status===f.status)))
+ const byExpiry=(a:Doc,b:Doc)=>{const x=daysTo(a.expiry,now),y=daysTo(b.expiry,now)
+  return (Number.isNaN(x)?Infinity:x)-(Number.isNaN(y)?Infinity:y)}
+ return [...out].sort(f.sort==='title'?(a,b)=>a.title.localeCompare(b.title):
+  f.sort==='system'?(a,b)=>a.system.localeCompare(b.system)||a.title.localeCompare(b.title):byExpiry)}
+
+export const guard=(s:string)=>/^\s*[=+\-@\t\r]/.test(s)?"'"+s:s
+const csvCell=(v:string)=>{const s=guard(String(v??''));return/[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}
+/** RFC-4180-style rows: quoted commas, "" escapes, newlines inside quotes, BOM, CRLF. */
+export function parseCsvRows(text:string):string[][]{
+ const src=text.replace(/^\uFEFF/,'');const rows:string[][]=[];let row:string[]=[],cell='',quoted=false
+ for(let i=0;i<src.length;i++){const c=src[i]
+  if(quoted){if(c==='"'){if(src[i+1]==='"'){cell+='"';i++}else quoted=false}else cell+=c}
+  else if(c==='"'&&cell==='')quoted=true
+  else if(c===','){row.push(cell);cell=''}
+  else if(c==='\n'||c==='\r'){if(c==='\r'&&src[i+1]==='\n')i++;row.push(cell);cell='';rows.push(row);row=[]}
+  else cell+=c}
+ if(cell!==''||row.length){row.push(cell);rows.push(row)}
+ return rows.filter(r=>r.some(c=>c.trim()!==''))}
+export const docKey=(d:Pick<Doc,'title'|'type'|'system'>)=>
+ [d.title,d.type,d.system].map(s=>s.trim().toLowerCase().replace(/\s+/g,' ')).join('|')
+export type ImportReport={docs:Doc[];duplicates:number;invalidExpiry:number;downgraded:number;skipped:number}
+const clean=(v:unknown)=>typeof v==='string'?v.trim():v==null?'':String(v).trim()
+/** Normalize one raw record; approved-but-incomplete rows are downgraded to draft, never trusted. */
+export function normalizeDoc(raw:Partial<Doc>,now=new Date(),fallbackId=''): {doc:Doc;invalidExpiry:boolean;downgraded:boolean}|null{
+ const title=clean(raw.title);if(!title)return null
+ const expiry=clean(raw.expiry);const invalidExpiry=expiry!==''&&!isValidDate(expiry)
+ const doc:Doc={id:clean(raw.id)||fallbackId||'doc-'+Math.random().toString(36).slice(2,10),
+  title,type:TYPES.includes(clean(raw.type))?clean(raw.type):(clean(raw.type)||'AI Policy'),
+  system:clean(raw.system),owner:clean(raw.owner),approver:clean(raw.approver),
+  status:clean(raw.status).toLowerCase()==='approved'?'approved':'draft',
+  framework:canonicalFramework(clean(raw.framework)),control:canonicalControl(canonicalFramework(clean(raw.framework)),clean(raw.control)),
+  evidence:clean(raw.evidence),expiry:invalidExpiry?'':expiry}
+ let downgraded=false
+ if(doc.status==='approved'&&!canApprove(doc,now)){doc.status='draft';downgraded=true}
+ return{doc,invalidExpiry,downgraded}}
+export function importCsv(text:string,existing:Doc[]=[],now=new Date()):ImportReport{
+ const rows=parseCsvRows(text);const rep:ImportReport={docs:[],duplicates:0,invalidExpiry:0,downgraded:0,skipped:0}
+ if(rows.length<2)return rep
+ const h=rows[0].map(s=>s.trim().toLowerCase());const ix=(...n:string[])=>h.findIndex(x=>n.includes(x))
+ const col={title:ix('title','document','name'),type:ix('type'),system:ix('system','ai system','model'),
+  owner:ix('owner'),approver:ix('approver'),status:ix('status'),framework:ix('framework'),
+  control:ix('control','clause'),evidence:ix('evidence','link','url'),expiry:ix('expiry','expires','review date','review')}
+ if(col.title<0){rep.skipped=rows.length-1;return rep}
+ const seen=new Set(existing.map(docKey))
+ rows.slice(1).forEach((c,i)=>{
+  const get=(k:keyof typeof col)=>col[k]>=0?(c[col[k]]??'').trim():''
+  const n=normalizeDoc({title:get('title'),type:get('type'),system:get('system'),owner:get('owner'),
+   approver:get('approver'),status:get('status'),framework:get('framework'),control:get('control'),
+   evidence:get('evidence'),expiry:get('expiry')},now,`import-${Date.now()}-${i}`)
+  if(!n){rep.skipped++;return}
+  if(n.invalidExpiry)rep.invalidExpiry++
+  const key=docKey(n.doc)
+  if(seen.has(key)){rep.duplicates++;return}
+  seen.add(key);if(n.downgraded)rep.downgraded++;rep.docs.push(n.doc)})
+ return rep}
+export const parseCsv=(text:string,now=new Date()):Doc[]=>importCsv(text,[],now).docs
+/** Sanitize a JSON backup the same way as CSV: dedupe + approval gate + date check. */
+export function normalizeDocs(raw:unknown,now=new Date()):ImportReport{
+ const rep:ImportReport={docs:[],duplicates:0,invalidExpiry:0,downgraded:0,skipped:0}
+ if(!Array.isArray(raw))return rep
+ const seen=new Set<string>()
+ raw.forEach((r,i)=>{const n=normalizeDoc((r??{})as Partial<Doc>,now,`import-${Date.now()}-${i}`)
+  if(!n){rep.skipped++;return}
+  if(n.invalidExpiry)rep.invalidExpiry++
+  const key=docKey(n.doc);if(seen.has(key)){rep.duplicates++;return}
+  seen.add(key);if(n.downgraded)rep.downgraded++;rep.docs.push(n.doc)})
+ return rep}
+export function docsCsv(docs:Doc[]):string{
+ return['title,type,system,owner,approver,status,framework,control,evidence,expiry',
+  ...docs.map(d=>[d.title,d.type,d.system,d.owner,d.approver,d.status,d.framework,d.control,d.evidence,d.expiry].map(csvCell).join(','))].join('\n')}
+
+const rel=(now:Date,offset:number)=>{const d=new Date(now.getFullYear(),now.getMonth(),now.getDate()+offset)
+ return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
+/**
+ * SAMPLE register, regenerated relative to `now` on every load/restore so it
+ * always shows the same realistic mix — expired, expiring soon, healthy,
+ * draft, missing evidence/approver — instead of rotting into all-expired.
+ * 12 documents across 3 AI systems; every title is labelled SAMPLE.
+ */
+export function sampleDocs(now=new Date()):Doc[]{
+ const ev=(slug:string)=>`https://example.com/sample/${slug}`
+ const rows:[string,string,string,string,string,string,string,string,string,number][]=[
+ // title, type, system, owner, approver, status, framework, control, evidence, expiry offset days
+ ['SAMPLE — Support Copilot Model Card v2.3','Model Card','Support Copilot','ML Lead','CTO','approved','EU AI Act','Art. 11 — Technical documentation',ev('support-model-card'),180],
+ ['SAMPLE — Support Copilot DPIA (chat transcripts)','DPIA','Support Copilot','Data Protection Officer','','draft','GDPR','Art. 35 — Data protection impact assessment (DPIA)','',21],
+ ['SAMPLE — Support Copilot Risk Assessment','Risk Assessment','Support Copilot','Trust & Safety Lead','General Counsel','approved','NIST AI RMF','MAP 1–5 — Context, categorisation & impacts',ev('support-risk'),92],
+ ['SAMPLE — Support Copilot Transparency Notice','Transparency Notice','Support Copilot','Product Manager','Head of Product','approved','EU AI Act','Art. 50 — Transparency to users (AI disclosure)',ev('support-transparency'),14],
+ ['SAMPLE — Support Copilot Human Oversight Plan','Human Oversight Plan','Support Copilot','Support Operations Manager','VP Customer Experience','approved','EU AI Act','Art. 14 — Human oversight',ev('support-oversight'),-9],
+ ['SAMPLE — Hiring Screener Model Card','Model Card','Hiring Screener','People Analytics Lead','Chief People Officer','approved','ISO 42001','A.6 — AI system life cycle',ev('hiring-model-card'),240],
+ ['SAMPLE — Hiring Screener DPIA (candidate data)','DPIA','Hiring Screener','Data Protection Officer','General Counsel','approved','GDPR','Art. 35 — Data protection impact assessment (DPIA)',ev('hiring-dpia'),46],
+ ['SAMPLE — Hiring Screener Bias Risk Assessment','Risk Assessment','Hiring Screener','HR Lead','Legal','draft','EU AI Act','Art. 6 — Risk classification (high-risk determination)',ev('hiring-risk'),-34],
+ ['SAMPLE — Hiring Screener Candidate Transparency Notice','Transparency Notice','Hiring Screener','Talent Acquisition Manager','','draft','EU AI Act','Art. 50 — Transparency to users (AI disclosure)','',75],
+ ['SAMPLE — Claims Triage Model Card','Model Card','Claims Triage Assistant','ML Lead','','draft','NIST AI RMF','MEASURE 1–4 — Methods, evaluation & tracking',ev('claims-model-card'),63],
+ ['SAMPLE — Claims Triage DPIA (medical attachments)','DPIA','Claims Triage Assistant','Privacy Counsel','Chief Compliance Officer','approved','GDPR','Art. 35 — Data protection impact assessment (DPIA)',ev('claims-dpia'),310],
+ ['SAMPLE — Claims Triage Risk Assessment','Risk Assessment','Claims Triage Assistant','Claims Director','Chief Risk Officer','approved','NIST AI RMF','MANAGE 1–4 — Prioritised response, monitoring & incidents',ev('claims-risk'),18],
+ ]
+ return rows.map((r,i)=>({id:`sample-${i+1}`,title:r[0],type:r[1],system:r[2],owner:r[3],approver:r[4],
+  status:r[5],framework:r[6],control:r[7],evidence:r[8],expiry:rel(now,r[9])}))}
+/** Back-compat snapshot; prefer sampleDocs() so dates stay relative. */
+export const sample:Doc[]=sampleDocs()
