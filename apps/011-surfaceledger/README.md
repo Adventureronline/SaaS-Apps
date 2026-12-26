@@ -60,6 +60,25 @@ backup/restore, printable report, high-finding alerts while the app is open.
   CAA present, expiry 2028-10-09. Cert Spotter + Cloudflare DoH + RDAP all
   CORS `*`; crt.sh returned 502 that day, hence fallback status.
 
+## Stack + architecture
+
+**Stack:** TypeScript + React (app UI) · Capacitor (Android) · Tauri + Rust
+(Windows) · **Python + FastAPI + PostgreSQL** (`server/` scanner service,
+Docker Compose, SQLite fallback) · GitHub Actions CI/CD.
+
+```
+App (PC/mobile, local-first) ── passive scan from device ──► CT logs / DoH / RDAP
+server/ (FastAPI)            ── same passive scan as API ─► CT logs / DoH / RDAP
+                             └─► PostgreSQL snapshots + findings + 2-miss diff
+```
+
+The server companion (`server/README.md`) runs the identical severity rules
+as an API: `POST /scans` (attestation required), snapshot history, and
+added/removed diffs stored in PostgreSQL. Tests: 6/6 pytest with mocked
+network fixtures; live proof `docs/live-server-proof.txt` (example.com
+3 hosts, github.com 58 hosts, 2026-12-26). Run it with
+`cd server && docker compose up --build`.
+
 Design: cartography map room — parchment, contour rings, compass rose,
 deep navy + copper, asset pins. Distinct from DeadLetterDesk postroom and
 IntegrationPulse oscilloscope. Reduced-motion respected.

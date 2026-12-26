@@ -1,0 +1,9 @@
+# Live server proof 2026-12-26T13:22:35Z — python scripts/live_proof.py
+example.com: CT via certspotter, 3 hosts, sample ['*.example.com', 'emudhra-lab.example.com', 'example.com']
+  SPF v=spf1 -all | DMARC v=DMARC1;p=reject;sp=reject;adkim=s;aspf=s | CAA 0
+  RDAP expiry 2027-08-13T04:00:00Z registrar RESERVED-Internet Assigned Numbers Authority
+  risk {'score': 4, 'counts': {'high': 0, 'medium': 0, 'low': 1, 'info': 1}, 'formula': 'high×25 + medium×10 + low×3 + info×1, capped 100. Suppressed excluded.'}
+github.com: CT via certspotter, 58 hosts, sample ['*.examadmin.github.com', '*.examregistration-api.github.com', '*.examregistration-uat-api.github.com', '*.github.com', '*.linux-ppe-cus-integ1.rubicon.github.com']
+  SPF v=spf1 ip4:192.30.252.0/22 ip4:172.170.10.240/28 ip4:40.78.162.192/28 ip4:172.170.3.48/28 include:spf.protection.outlook.com include:_netblocks.google.com include:_netblocks2.google.com include:mail.zendesk.com include:_spf.salesforce.com include:servers.mcsv.net include:mktomail.com include:sendgrid.net ip4:62.253.227.114 ip4:166.78.69.169 ip4:166.78.69.170 ip4:166.78.71.131 ~all | DMARC v=DMARC1; p=quarantine; sp=reject; pct=100; rua=mailto:dmarc@github.com; ruf=mailto:dmarc@github.com; fo=1 | CAA 7
+  RDAP expiry 2028-10-09T18:20:50Z registrar MarkMonitor Inc.
+  risk {'score': 42, 'counts': {'high': 1, 'medium': 0, 'low': 0, 'info': 17}, 'formula': 'high×25 + medium×10 + low×3 + info×1, capped 100. Suppressed excluded.'}
