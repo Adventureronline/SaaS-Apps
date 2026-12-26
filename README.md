@@ -26,6 +26,9 @@ Installers are **not** inside the code folders — they are on each app's
 | **011 SurfaceLedger** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/SurfaceLedger_0.1.0_x64-setup.exe) |
 | **012 ShieldLedger** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/shieldledger-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/shieldledger-v0.1.0/ShieldLedger_0.1.0_x64-setup.exe) |
 | **013 VaultVerify** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/vaultverify-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/vaultverify-v0.1.0/VaultVerify_0.1.0_x64-setup.exe) |
+| **014 SpendLedger** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/spendledger-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/spendledger-v0.1.0/SpendLedger_0.1.0_x64-setup.exe) |
+| **015 AnswerLedger** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/answerledger-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/answerledger-v0.1.0/AnswerLedger_0.1.0_x64-setup.exe) |
+| **016 AccessWarden** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/accesswarden-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/accesswarden-v0.1.0/AccessWarden_0.1.0_x64-setup.exe) |
 
 All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 Installers are unsigned (free-only), so Windows SmartScreen / Android
@@ -50,6 +53,9 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 011 | O33 | [SurfaceLedger](apps/011-surfaceledger/) — External Attack Surface Monitor | A | Released v0.1.0, awaiting batch check |
 | 012 | O31 | [ShieldLedger](apps/012-shieldledger/) — SMB Cybersecurity Posture Dashboard | A | Released v0.1.0, awaiting batch check |
 | 013 | O34 | [VaultVerify](apps/013-vaultverify/) — Backup and Recovery Verification System | A | Released v0.1.0, awaiting batch check |
+| 014 | O101 | [SpendLedger](apps/014-spendledger/) — SaaS Subscription Intelligence | A | Released v0.1.0, awaiting batch check |
+| 015 | O36 | [AnswerLedger](apps/015-answerledger/) — Security Questionnaire Automation | A | Released v0.1.0, awaiting batch check |
+| 016 | O44 | [AccessWarden](apps/016-accesswarden/) — SaaS Access & Permission Auditor | A | Released v0.1.0, awaiting batch check |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
