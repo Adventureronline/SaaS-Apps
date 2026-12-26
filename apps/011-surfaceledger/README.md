@@ -1,0 +1,65 @@
+# SurfaceLedger — External Attack Surface Monitor (App #11, O33)
+
+**What does the internet see of your company — forgotten subdomains, expiring
+certs, weak email DNS, new assets since last check?**
+
+A marketing microsite from 2023 still points at a deleted cloud app. Anyone can
+claim that name and serve content on your subdomain. SurfaceLedger charts your
+external surface passively and diffs it scan to scan, so new and vanished
+assets surface before attackers find them.
+
+## Download
+
+- Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/app-debug.apk)
+- Windows: [SurfaceLedger_0.1.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/SurfaceLedger_0.1.0_x64-setup.exe) (MSI also on the [release page](https://github.com/Adventureronline/SaaS-Apps/releases/tag/surfaceledger-v0.1.0))
+
+Unsigned free builds — SmartScreen / unknown-apps warnings expected
+(*More info → Run anyway* / *Install anyway*).
+
+## How it works
+
+Add a root domain you own or are authorized to monitor (attestation required),
+then **Scan live (passive)**. From this device only, using public sources:
+
+- **Certificate Transparency** (Cert Spotter primary, crt.sh fallback) —
+  subdomain inventory with first/last seen, wildcard flags, latest cert expiry.
+- **DNS-over-HTTPS** (Cloudflare) — A/AAAA/MX/TXT/NS/CAA, SPF + DMARC parsing,
+  per-host A/CNAME (first 60 hosts, labelled).
+- **RDAP** — domain expiry + registrar.
+
+Findings use transparent, suppressible rules: high = dangling CNAME confirmed
+NXDOMAIN / cert expired or ≤7d / domain ≤30d; medium = cert ≤30d / missing
+SPF or DMARC / disappeared; low = DMARC p=none / missing CAA; info = new
+subdomain / missing once / wildcard. Risk = high×25 + medium×10 + low×3 +
+info×1, capped 100.
+
+Diff is the core: snapshots per scan, new/removed hosts, and a 2-miss grace
+before an asset is called gone (single misses are labelled, not alarmed).
+Owner/status/notes per asset, CSV import/export (formula-neutralized), JSON
+backup/restore, printable report, high-finding alerts while the app is open.
+
+## Honest limits
+
+- **Passive only.** No port scanning, exploitation, or probing your hosts.
+- CT logs are historical: a host in CT may be long dead, and hosts that never
+  had a public cert are invisible. First/last seen is shown for that reason.
+- Dangling-CNAME is a heuristic with a confidence label — NXDOMAIN alone is
+  not proof a cloud resource is claimable. Verify with the provider.
+- Cert expiry is the latest *issued* cert in CT, not necessarily the one served.
+- RDAP may be blocked by some registries; expiry then shows unknown, never faked.
+- No background monitoring in v1; alerts fire while the app is open.
+- Local-first, no login. Data stays on this device; JSON moves PC ↔ phone.
+
+## Verified
+
+- Tests: 10/10 vitest (domain, SPF/DMARC, dangling tiers, diff + 2-miss grace,
+  expiry severity, risk score, CT extract, CSV roundtrip/formula guard).
+- Live proof: `docs/live-surface-proof.txt` (`node scripts/surface-proof.mjs`),
+  2026-12-26 — example.com 12 issuances/3 hosts, SPF `-all`, DMARC `p=reject`,
+  expiry 2027-08-13; github.com 77 issuances/58 hosts, DMARC `p=quarantine`,
+  CAA present, expiry 2028-10-09. Cert Spotter + Cloudflare DoH + RDAP all
+  CORS `*`; crt.sh returned 502 that day, hence fallback status.
+
+Design: cartography map room — parchment, contour rings, compass rose,
+deep navy + copper, asset pins. Distinct from DeadLetterDesk postroom and
+IntegrationPulse oscilloscope. Reduced-motion respected.

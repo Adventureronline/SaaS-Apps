@@ -44,6 +44,8 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 009 | O105 | [IntegrationPulse](apps/009-integrationpulse/) — API Integration Health Monitor | A | Released v0.1.0, checked on PC + mobile |
 | 010 | N153 | [DeadLetterDesk](apps/010-deadletterdesk/) — Webhook Failure Monitor | A | Released v0.1.0, checked on PC + mobile |
 
+| 011 | O33 | [SurfaceLedger](apps/011-surfaceledger/) — External Attack Surface Monitor | A | Built, installers pending release |
+
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
 ## How downloads work

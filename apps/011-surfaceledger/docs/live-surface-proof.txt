@@ -1,0 +1,62 @@
+SurfaceLedger live passive-source proof 2026-12-26T07:47:15Z
+https://api.certspotter.com/v1/issuances?domain=example.com&include_subdomains=true&expand=dns_names&expand=issuer 200 ACAO *
+example.com issuances 12 unique hosts 3 sample [ '*.example.com', 'emudhra-lab.example.com', 'example.com' ]
+https://cloudflare-dns.com/dns-query?name=example.com&type=A 200 ACAO *
+  example.com A status 0 [ '104.20.23.154', '172.66.147.243' ]
+https://cloudflare-dns.com/dns-query?name=example.com&type=MX 200 ACAO *
+  example.com MX status 0 [ '0 .' ]
+https://cloudflare-dns.com/dns-query?name=example.com&type=TXT 200 ACAO *
+  example.com TXT status 0 [ '"v=spf1 -all"', '"_k2n1y4vw3qtb4skdx9e7dxt97qrmmq9"' ]
+https://cloudflare-dns.com/dns-query?name=_dmarc.example.com&type=TXT 200 ACAO *
+  _dmarc.example.com TXT status 0 [ '"v=DMARC1;p=reject;sp=reject;adkim=s;aspf=s"' ]
+https://cloudflare-dns.com/dns-query?name=example.com&type=CAA 200 ACAO *
+  example.com CAA status 0 []
+https://cloudflare-dns.com/dns-query?name=example.com&type=NS 200 ACAO *
+  example.com NS status 0 [ 'hera.ns.cloudflare.com.', 'elliott.ns.cloudflare.com.' ]
+https://rdap.org/domain/example.com 403 ACAO null
+ RDAP failed SyntaxError: Unexpected token '<', "<!DOCTYPE "... is not valid JSON
+https://api.certspotter.com/v1/issuances?domain=github.com&include_subdomains=true&expand=dns_names&expand=issuer 200 ACAO *
+github.com issuances 77 unique hosts 58 sample [
+  '*.examadmin.github.com',
+  '*.examregistration-api.github.com',
+  '*.examregistration-uat-api.github.com',
+  '*.github.com',
+  '*.linux-ppe-cus-integ1.rubicon.github.com',
+  '*.linux-ppe-cus-stress1.rubicon.github.com',
+  '*.linux-ppe-swc-dev1.rubicon.github.com',
+  '*.linux-ppe-swc-dev2.rubicon.github.com'
+]
+https://cloudflare-dns.com/dns-query?name=github.com&type=A 200 ACAO *
+  github.com A status 0 [ '140.82.114.3' ]
+https://cloudflare-dns.com/dns-query?name=github.com&type=MX 200 ACAO *
+  github.com MX status 0 [ '0 github-com.mail.protection.outlook.com.' ]
+https://cloudflare-dns.com/dns-query?name=github.com&type=TXT 200 ACAO *
+  github.com TXT status 0 [
+  '"00Dd0000000hHE0=1TBKg000000TN2r"',
+  '"MS=6BF03E6AF5CB689E315FB6199603BABF2C88D805"',
+  '"MS=ms44452932"'
+]
+https://cloudflare-dns.com/dns-query?name=_dmarc.github.com&type=TXT 200 ACAO *
+  _dmarc.github.com TXT status 0 [
+  '"v=DMARC1; p=quarantine; sp=reject; pct=100; rua=mailto:dmarc@github.com; ruf=mailto:dmarc@github.com; fo=1"'
+]
+https://cloudflare-dns.com/dns-query?name=github.com&type=CAA 200 ACAO *
+  github.com CAA status 0 [
+  '0 issue "digicert.com"',
+  '0 issue "globalsign.com"',
+  '0 issue "letsencrypt.org"'
+]
+https://cloudflare-dns.com/dns-query?name=github.com&type=NS 200 ACAO *
+  github.com NS status 0 [ 'dns1.p08.nsone.net.', 'dns2.p08.nsone.net.', 'dns3.p08.nsone.net.' ]
+https://rdap.org/domain/github.com 403 ACAO null
+ RDAP failed SyntaxError: Unexpected token '<', "<!DOCTYPE "... is not valid JSON
+crt.sh fallback check 502 ACAO null
+--- RDAP via curl -L (browser UA; Node fetch gets registry 403, app catches and shows expiry unknown)
+HTTP/1.1 200 Connection Established
+HTTP/1.1 302 Found
+access-control-allow-origin: *
+HTTP/1.1 200 Connection Established
+HTTP/1.1 200 OK
+Access-Control-Allow-Origin: *
+github.com expiry [{'eventAction': 'expiration', 'eventDate': '2028-10-09T18:20:50Z'}]
+example.com expiry [{'eventAction': 'expiration', 'eventDate': '2027-08-13T04:00:00Z'}]
