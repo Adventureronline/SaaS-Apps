@@ -33,19 +33,31 @@ Installers are built by GitHub Actions and attached to GitHub Releases
 
 ## Features
 
-- **Horizon triage:** urgency bands (Expired / ≤7d / ≤30d / ≤90d / Healthy) as
+- **Horizon triage:** urgency bands (Expired / 0–7d / 8–30d / 31–90d / Over 90d) as
   filters, owner chips, renewal queue soonest-first, Escapement Horizon Gauge
   (90-day notched ruler) on every record.
 - **Inventory ledger:** search, type filter, sort; dense ticket list.
 - **Inspector:** exact ISO expiry (UTC) + exact days, renewal checklist,
   Mark Renewed (rolls the date by the record's cycle), audit log.
-- **Live Probe:** type a real hostname — domain registration expiry from the
-  registry via RDAP (IANA bootstrap) and latest publicly-logged TLS
-  certificate via the Cert Spotter CT-log API, as a diagnostic ticket you can
-  turn into a record in one tap.
+- **Live Probe:** type a real hostname — nothing is checked until you press
+  Run probe (no port scan, no login attempts). Domain registration expiry
+  from the registry via RDAP (IANA bootstrap, registrable domain incl.
+  `co.uk`-style suffixes) and the latest-expiring currently-valid TLS
+  certificate from the Cert Spotter CT logs, fully paginated (busy domains
+  have hundreds of logged certs; page 1 alone is stale) with exact/wildcard
+  coverage stated, as a diagnostic ticket you can turn into — or update — a
+  record in one tap. Verified live 2026-12-26 (see
+  `docs/live-probe-proof.txt`): google.com domain 2028-09-14 / cert
+  2027-03-21, youtube.com 2027-02-15 / 2027-03-21, ganibook.com
+  2027-10-07 / 2027-03-19, `en.wikipedia.org` cert 2027-03-08 via wildcard
+  `*.wikipedia.org`.
 - **Data & Vault:** CSV import with dry-run preview and secret-row blocking,
-  CSV export, JSON backup/restore, sample data (opt-in, clearable),
-  notification thresholds, privacy statement.
+  CSV export, validated JSON backup/restore (malformed/secret-looking records
+  refused), notification thresholds, privacy + honest-limits panels.
+- **SAMPLE company:** opt-in fictional scenario (Harbour & Pine Foods,
+  9 records across every urgency band) with dates computed relative to today
+  so it never goes stale — always labelled SAMPLE, clearable in one tap,
+  never mixed silently with real records.
 - **Notifications:** scheduled local notifications on Android at each record's
   thresholds; web fallback where the platform allows.
 - Distinct "Tactile Maintenance Log" design (see `docs/DESIGN.md`), page
@@ -63,8 +75,12 @@ live probe's public RDAP / CT-log lookups for hostnames you type.
   for a hostname — strong evidence, not proof of what the server presents
   right now. A direct TLS handshake check needs a small serverless endpoint;
   that is the planned next slice (see `docs/DESIGN.md` / roadmap).
-- Some domain registries do not send CORS headers, so their RDAP answer may
-  be unreadable in-app; RenewWatch says so plainly instead of guessing.
+- Some domain registries do not send CORS headers, rate-limit (429, e.g.
+  Nominet `.uk` on a shared network) or block automated reads (403, e.g.
+  `.org` RDAP) — that part then reports **unknown with the registry named**,
+  never a guessed date; the certificate result is unaffected.
+- Secret/API-key rotation dates have no public live source by design: you log
+  the name and date, RenewWatch never sees the value.
 - Public CT/RDAP APIs are rate-limited; heavy probing can hit 429s.
 - Windows installer is unsigned; Android APK is debug-signed for direct
   install (not Play Store). iOS is not built (needs paid Apple account).

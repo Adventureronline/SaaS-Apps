@@ -134,3 +134,35 @@ h1{font-size:26px;letter-spacing:-.02em;margin:2px 0 0} h2{letter-spacing:-.01em
 @media (prefers-reduced-motion:reduce){
   .screen,.inspector{animation:none}.needle{transition:none}
 }
+
+/* --- audit polish: onboarding, SAMPLE labelling, limits, states --- */
+.lede{max-width:760px;margin:0 0 16px;color:var(--muted);font-size:15.5px}
+.lede strong{color:var(--ink)}
+.sample-banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border:1.5px dashed var(--warning);background:var(--warning-bg);padding:12px 14px;margin-bottom:16px;font-size:14px}
+.sample-banner .btn{margin-left:auto}
+.sample-pill{display:inline-block;margin-left:8px;padding:1px 7px;border:1.5px dashed var(--warning);color:var(--warning);background:var(--warning-bg);font-size:10px;letter-spacing:.14em;font-weight:700;vertical-align:2px}
+h2 .sample-pill{font-size:11px;vertical-align:4px}
+.band-sub{font-size:12px;color:var(--muted)}
+.band-card{transition:background .15s,outline-color .15s}
+.band-card:hover{outline:1px solid var(--hair);outline-offset:-1px}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;list-style:none;padding:0;margin:24px 0 4px}
+.steps li{border:1px solid var(--hair);background:var(--canvas);padding:14px;display:flex;flex-direction:column;gap:5px}
+.steps strong{letter-spacing:-.01em}.steps span{color:var(--muted);font-size:13.5px}
+.no-match{border:1px dashed var(--hair);background:var(--sheet);padding:26px;text-align:left;color:var(--muted)}
+.no-match p{margin:0 0 14px;max-width:560px}
+.limits{margin:10px 0 0;padding-left:18px;color:var(--muted);font-size:13.5px}
+.limits li{margin:5px 0}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--cobalt);outline-offset:2px}
+.row:focus-visible{outline-offset:-2px}
+@media (max-width:899px){
+  .steps{grid-template-columns:1fr}
+  .band-row{grid-template-columns:repeat(6,1fr)}
+  .band-card:nth-child(-n+3){grid-column:span 2}
+  .band-card:nth-child(n+4){grid-column:span 3}
+  .band-card .stamp{font-size:9.5px;letter-spacing:.06em}
+  .probe-row{flex-direction:column}.probe-row .btn{width:100%;padding:13px}
+  .row{padding:13px 12px;gap:10px}.days{font-size:17px}
+  .sample-banner .btn{margin-left:0;width:100%}
+  .empty-actions .btn{flex:1 1 100%;padding:13px}
+  .toolbar select{flex:1}
+}

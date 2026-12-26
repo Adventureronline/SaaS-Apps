@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BAND_LABEL, TYPE_LABEL, bandFor, daysRemaining, defaultChecklist, gaugePosition,
-  itemsFromCsv, looksLikeSecret, renewItem, sampleItems, toCsv, uid,
+  SAMPLE_COMPANY, addDays, itemsFromCsv, looksLikeSecret, renewItem, sampleItems, toCsv, uid, validateItems,
   type Band, type ItemType, type WatchItem,
 } from './lib';
 import { probeDomain, type ProbeResult } from './live';
@@ -72,6 +72,11 @@ export default function App() {
     .sort((a, b) => sort === 'expiry' ? a.days - b.days : sort === 'name' ? a.name.localeCompare(b.name) : a.owner.localeCompare(b.owner));
 
   const go = (s: Screen) => { setPrevScreen(SCREENS.findIndex(x => x.id === screen)); setScreen(s); };
+  const loadSamples = () => {
+    setItems(prev => [...sampleItems(), ...prev.filter(i => i.source !== 'sample')]);
+    setToast('SAMPLE company loaded — fictional data, dates relative to today. Clear it in Data & Vault.');
+  };
+  const sampleCount = items.filter(i => i.source === 'sample').length;
   const upsert = (item: WatchItem) => {
     setItems(prev => prev.some(p => p.id === item.id) ? prev.map(p => p.id === item.id ? item : p) : [item, ...prev]);
     setEditing(null); setSelectedId(item.id); setToast(`Logged: ${item.name}`);
@@ -103,7 +108,7 @@ export default function App() {
         <header className="topbar">
           <div><span className="stamp">{SCREENS.find(s => s.id === screen)?.stamp}</span>
             <h1>{SCREENS.find(s => s.id === screen)?.label}</h1></div>
-          <div className="topbar-meta mono">{new Date().toISOString().slice(0, 10)} UTC · {items.length} records</div>
+          <div className="topbar-meta mono">{new Date().toISOString().slice(0, 10)} UTC · {items.length} records{sampleCount ? ` · ${sampleCount} SAMPLE` : ''}</div>
           <button className="btn btn-ink mobile-only" onClick={() => setEditing(blankItem())}>+ Log</button>
         </header>
 
@@ -111,21 +116,32 @@ export default function App() {
           {screen === 'horizon' && (
             items.length === 0
               ? <EmptyState onLog={() => setEditing(blankItem())} onProbe={() => go('probe')} onVault={() => go('vault')}
-                  onSample={() => { setItems(sampleItems()); setToast('Sample records added — clear them in Data & Vault'); }} />
+                  onSample={loadSamples} />
               : <>
+                <p className="lede">Everything that can expire, soonest first — certificates, domains, key rotations and licences.
+                  {enriched[0] && <> Next up: <strong>{enriched[0].name}</strong> ({fmtDays(enriched[0].days)}).</>}</p>
+                {sampleCount > 0 && <div className="sample-banner" role="note">
+                  <strong>SAMPLE data.</strong> You are looking at the fictional {SAMPLE_COMPANY} scenario — invented records with
+                  dates computed relative to today, so you can see how RenewWatch works. Nothing here is your real data.
+                  <button className="btn btn-ghost" onClick={() => { setItems(prev => prev.filter(i => i.source !== 'sample')); setToast('SAMPLE records cleared'); }}>Clear SAMPLE</button>
+                </div>}
                 <section className="band-row" aria-label="Urgency bands">
                   {(Object.keys(BAND_LABEL) as Band[]).map(b => (
                     <button key={b} className={`band-card band-${b} ${bandFilter === b ? 'on' : ''}`}
                       onClick={() => setBandFilter(bandFilter === b ? 'all' : b)}>
                       <span className="stamp">{BAND_LABEL[b]}</span><strong className="mono">{counts[b]}</strong>
+                      <span className="band-sub">{b === 'expired' ? 'act now' : b === 'critical' ? 'this week' : b === 'warning' ? 'this month' : b === 'watch' ? 'plan ahead' : 'no action yet'}</span>
                     </button>))}
                 </section>
                 {owners.length > 0 && <div className="chip-row">
                   <button className={`chip ${ownerFilter === 'all' ? 'on' : ''}`} onClick={() => setOwnerFilter('all')}>All owners</button>
                   {owners.map(o => <button key={o} className={`chip ${ownerFilter === o ? 'on' : ''}`} onClick={() => setOwnerFilter(o)}>{o}</button>)}
                 </div>}
-                <h2 className="section-stamp stamp">RENEWAL QUEUE — SOONEST FIRST</h2>
-                <ItemList items={visible} onSelect={setSelectedId} selectedId={selectedId} />
+                <h2 className="section-stamp stamp">RENEWAL QUEUE — SOONEST FIRST{bandFilter !== 'all' ? ` · FILTER: ${BAND_LABEL[bandFilter].toUpperCase()}` : ''}</h2>
+                {visible.length
+                  ? <ItemList items={visible} onSelect={setSelectedId} selectedId={selectedId} />
+                  : <div className="no-match"><p>No records in this band{ownerFilter !== 'all' ? ` for ${ownerFilter}` : ''} — that is good news, not an error.</p>
+                      <button className="btn" onClick={() => { setBandFilter('all'); setOwnerFilter('all'); }}>Show everything</button></div>}
               </>
           )}
           {screen === 'inventory' && <>
@@ -140,15 +156,24 @@ export default function App() {
               </select>
             </div>
             {visible.length ? <ItemList items={visible} onSelect={setSelectedId} selectedId={selectedId} dense />
-              : <p className="muted pad">No records match. Log an item, run a live probe, or import a CSV from Data &amp; Vault.</p>}
+              : <div className="no-match"><p>{items.length === 0
+                  ? 'Your ledger is empty. Log your first certificate, domain, key rotation or licence — or load the SAMPLE company from Horizon to see how it works.'
+                  : 'No records match that search/filter.'}</p>
+                  {items.length > 0 && <button className="btn" onClick={() => { setQuery(''); setTypeFilter('all'); }}>Clear search &amp; filter</button>}</div>}
           </>}
           {screen === 'probe' && <ProbeScreen items={enriched} log={probeLog}
             onResult={r => setProbeLog(prev => [r, ...prev].slice(0, 20))}
-            onAdd={(item) => { upsert(item); go('horizon'); }} blankItem={blankItem} />}
+            onAdd={(item) => {
+              const existing = items.find(i => i.type === item.type && i.name.toLowerCase() === item.name.toLowerCase());
+              upsert(existing ? { ...existing, expiresOn: item.expiresOn, notes: item.notes, source: 'live-probe',
+                updatedAt: new Date().toISOString(),
+                audit: [{ at: new Date().toISOString(), action: `Expiry updated from live probe → ${item.expiresOn}` }, ...existing.audit] } : item);
+              go('horizon');
+            }} blankItem={blankItem} />}
           {screen === 'vault' && <VaultScreen items={items} settings={settings} setSettings={setSettings}
             onImport={newItems => { setItems(prev => [...newItems, ...prev]); setToast(`Imported ${newItems.length} records`); }}
             onRestore={restored => { setItems(restored); setToast('Backup restored'); }}
-            onSample={() => { setItems(prev => [...sampleItems(), ...prev]); setToast('Sample records added'); }}
+            onSample={loadSamples} sampleCount={sampleCount}
             onClearSamples={() => { setItems(prev => prev.filter(i => i.source !== 'sample')); setToast('Samples cleared'); }}
             owners={owners} />}
         </div>
@@ -174,16 +199,23 @@ export default function App() {
 function EmptyState(p: { onLog: () => void; onProbe: () => void; onVault: () => void; onSample: () => void }) {
   return <section className="empty">
     <span className="cross tl" /><span className="cross tr" /><span className="cross bl" /><span className="cross br" />
-    <p className="stamp big-stamp">NO RECORDS LOGGED</p>
-    <h2>Blank calibration sheet.</h2>
-    <p className="muted">Track TLS certificates, secret-rotation dates, domains and licences before they lapse.
-      RenewWatch stores names, owners and dates only — never secret values. Everything stays on this device.</p>
+    <p className="stamp big-stamp">NOTHING LOGGED YET</p>
+    <h2>Never get surprised by an expiry again.</h2>
+    <p className="muted">RenewWatch keeps one list of everything that can silently lapse — TLS certificates, domains,
+      API-key rotations and licences — sorted by what expires first, with reminders before each date.
+      It stores <strong>names, owners and dates only, never secret values</strong>, and everything stays on this device. No account, no server.</p>
+    <ol className="steps">
+      <li><strong>1 · Add what you own</strong><span>Type a domain to fetch its real expiry dates, log an item by hand, or import a CSV.</span></li>
+      <li><strong>2 · See what is urgent</strong><span>The Horizon queue sorts soonest-first: expired, this week, this month, later.</span></li>
+      <li><strong>3 · Renew in time</strong><span>Follow the checklist, mark it renewed, and the next date rolls forward automatically.</span></li>
+    </ol>
     <div className="empty-actions">
-      <button className="btn btn-ink" onClick={p.onLog}>Log first item</button>
-      <button className="btn" onClick={p.onProbe}>Run live domain probe</button>
+      <button className="btn btn-ink" onClick={p.onProbe}>Check a real domain now</button>
+      <button className="btn" onClick={p.onLog}>Log an item by hand</button>
       <button className="btn" onClick={p.onVault}>Import CSV</button>
-      <button className="btn btn-ghost" onClick={p.onSample}>Add sample records</button>
+      <button className="btn btn-ghost" onClick={p.onSample}>Load SAMPLE company to explore</button>
     </div>
+    <p className="muted small">The SAMPLE company is fictional ({SAMPLE_COMPANY}) with dates relative to today — explore freely, then clear it in one tap. It is always labelled SAMPLE.</p>
   </section>;
 }
 
@@ -193,7 +225,7 @@ function ItemList({ items, onSelect, selectedId, dense }: { items: (WatchItem & 
       <button key={i.id} className={`row band-edge-${i.band} ${selectedId === i.id ? 'on' : ''}`} onClick={() => onSelect(i.id)}>
         <span className="row-main">
           <span className="row-name">{i.name}</span>
-          <span className="row-sub stamp">{TYPE_LABEL[i.type]}{i.owner ? ` · ${i.owner}` : ''}{i.source === 'sample' ? ' · SAMPLE' : ''}</span>
+          <span className="row-sub stamp">{TYPE_LABEL[i.type]}{i.owner ? ` · ${i.owner}` : ''}{i.source === 'sample' && <span className="sample-pill">SAMPLE</span>}</span>
           <Gauge days={i.days} />
         </span>
         <span className="row-days">
@@ -209,7 +241,8 @@ function Inspector(p: { item: WatchItem & { days: number; band: Band }; onClose:
   return <div className="scrim" onClick={p.onClose}><aside className="inspector" onClick={e => e.stopPropagation()} aria-label="Record inspector">
     <div className="insp-head"><span className="stamp">{TYPE_LABEL[i.type].toUpperCase()} · {BAND_LABEL[i.band].toUpperCase()}</span>
       <button className="icon-btn" onClick={p.onClose} aria-label="Close">×</button></div>
-    <h2>{i.name}</h2>
+    <h2>{i.name}{i.source === 'sample' && <span className="sample-pill">SAMPLE</span>}</h2>
+    {i.source === 'sample' && <p className="guard">Fictional SAMPLE record from {SAMPLE_COMPANY} — not your real data. Clear all SAMPLE records in Data &amp; Vault.</p>}
     <p className={`mono big-days band-text-${i.band}`}>{fmtDays(i.days)}</p>
     <Gauge days={i.days} large />
     <dl className="meta mono">
@@ -230,13 +263,15 @@ function Inspector(p: { item: WatchItem & { days: number; band: Band }; onClose:
       <button className="btn btn-danger" onClick={() => { if (confirm(`Delete “${i.name}”?`)) p.onDelete(); }}>Delete</button>
     </div>
     <h3 className="stamp">AUDIT LOG</h3>
-    <ul className="audit mono">{i.audit.map((a, idx) => <li key={idx}><span>{a.at.slice(0, 10)}</span>{a.action}</li>)}</ul>
+    {i.audit.length
+      ? <ul className="audit mono">{i.audit.map((a, idx) => <li key={idx}><span>{a.at.slice(0, 10)}</span>{a.action}</li>)}</ul>
+      : <p className="muted small">No actions recorded yet. Renewals and probe updates will appear here.</p>}
   </aside></div>;
 }
 
 function ItemForm(p: { item: WatchItem; owners: string[]; onCancel: () => void; onSave: (i: WatchItem) => void }) {
   const [f, setF] = useState(p.item);
-  const secretHit = looksLikeSecret(f.name) || looksLikeSecret(f.notes);
+  const secretHit = looksLikeSecret(f.name) || looksLikeSecret(f.notes) || looksLikeSecret(f.owner);
   const set = (patch: Partial<WatchItem>) => setF(prev => ({ ...prev, ...patch }));
   return <div className="scrim" onClick={p.onCancel}><form className="inspector" onClick={e => e.stopPropagation()}
     onSubmit={e => { e.preventDefault(); if (!secretHit && f.name.trim()) p.onSave({ ...f, name: f.name.trim(), updatedAt: new Date().toISOString(),
@@ -290,9 +325,15 @@ function ProbeScreen(p: { items: (WatchItem & { days: number })[]; log: ProbeRes
   return <>
     <section className="panel">
       <h2>Probe a real domain</h2>
-      <p className="muted">Fetches live public data from this device: domain registration expiry from the registry
-        (RDAP) and the latest publicly-logged TLS certificate (Certificate Transparency logs).
-        CT evidence shows what was <em>issued and logged</em> — strong evidence, not proof of what the server presents right now.</p>
+      <p className="muted">Type a hostname you own or manage, then press Run probe. <strong>Nothing is checked until you press it</strong> —
+        this is not a port scan and never tries to log in. It only reads two public records from this device:
+        domain registration expiry from the registry (RDAP) and the latest publicly-logged TLS certificate
+        (Certificate Transparency logs).</p>
+      <ul className="limits">
+        <li>CT logs show the latest certificate <em>issued and publicly logged</em> — strong evidence, not proof of what the server presents right now.</li>
+        <li>RDAP proves the registry expiry date, not that DNS or hosting is healthy. Some registries block in-app reads (CORS); RenewWatch then says “unknown” instead of guessing.</li>
+        <li>Public APIs are rate-limited — heavy probing can hit a 429; wait a minute and retry.</li>
+      </ul>
       <div className="probe-row">
         <input className="mono" value={host} onChange={e => setHost(e.target.value)} placeholder="example.com"
           onKeyDown={e => e.key === 'Enter' && run()} aria-label="Hostname" />
@@ -303,13 +344,13 @@ function ProbeScreen(p: { items: (WatchItem & { days: number })[]; log: ProbeRes
         <p className="stamp">DIAGNOSTIC TICKET · {result.hostname} · {result.checkedAt.replace('T', ' ').slice(0, 19)} UTC</p>
         {result.certificate
           ? <div className="ticket-row"><span>TLS certificate (CT log)</span><strong>{result.certificate.expiresOn} · {fmtDays(daysRemaining(result.certificate.expiresOn))}</strong>
-              <small>Issuer {result.certificate.issuer} · issued {result.certificate.notBefore} · {result.certificate.source}</small>
-              <button className="btn" onClick={() => addRecord('tls')}>Add / update cert record</button></div>
+              <small>Issuer {result.certificate.issuer} · issued {result.certificate.notBefore} · covers via {result.certificate.coverage} · {result.certificate.source}</small>
+              <button className="btn" onClick={() => addRecord('tls')}>{stored.some(x => x.type === 'tls') ? 'Update stored cert record' : 'Add cert record to ledger'}</button></div>
           : <p className="guard">Certificate: {result.certificateError}</p>}
         {result.domain
           ? <div className="ticket-row"><span>Domain registration (RDAP)</span><strong>{result.domain.expiresOn} · {fmtDays(daysRemaining(result.domain.expiresOn))}</strong>
               <small>{result.domain.registrar ? `Registrar ${result.domain.registrar} · ` : ''}{result.domain.source}</small>
-              <button className="btn" onClick={() => addRecord('domain')}>Add / update domain record</button></div>
+              <button className="btn" onClick={() => addRecord('domain')}>{stored.some(x => x.type === 'domain') ? 'Update stored domain record' : 'Add domain record to ledger'}</button></div>
           : <p className="guard">Domain: {result.domainError}</p>}
         {stored.length > 0 && <p className="muted">Stored records matching this host: {stored.map(s => `${s.name} (${s.expiresOn})`).join('; ')}</p>}
       </div>}
@@ -321,7 +362,7 @@ function ProbeScreen(p: { items: (WatchItem & { days: number })[]; log: ProbeRes
 }
 
 function VaultScreen(p: { items: WatchItem[]; settings: Settings; setSettings: (s: Settings) => void;
-  onImport: (i: WatchItem[]) => void; onRestore: (i: WatchItem[]) => void; onSample: () => void; onClearSamples: () => void; owners: string[] }) {
+  onImport: (i: WatchItem[]) => void; onRestore: (i: WatchItem[]) => void; onSample: () => void; onClearSamples: () => void; owners: string[]; sampleCount: number }) {
   const [preview, setPreview] = useState<ReturnType<typeof itemsFromCsv> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const restoreRef = useRef<HTMLInputElement>(null);
@@ -336,8 +377,9 @@ function VaultScreen(p: { items: WatchItem[]; settings: Settings; setSettings: (
       <p className="mono small">type,name,owner,expires_on,cycle_days,thresholds,notes</p>
       <div className="insp-actions">
         <button className="btn" onClick={() => fileRef.current?.click()}>Choose CSV…</button>
-        <button className="btn btn-ghost" onClick={() => download('renewwatch-template.csv',
-          'type,name,owner,expires_on,cycle_days,thresholds,notes\ntls,api.example.com certificate,Platform,2027-01-15,90,30|7|1,Renew via ACME\nsecret,Payments API key rotation,Backend,2027-02-01,90,30|7|1,Name and date only — never the value\n')}>Download template</button>
+        <button className="btn btn-ghost" onClick={() => { const t = new Date().toISOString().slice(0, 10);
+          download('renewwatch-template.csv',
+          `type,name,owner,expires_on,cycle_days,thresholds,notes\ntls,api.example.com certificate,Platform,${addDays(t, 60)},90,30|7|1,Renew via ACME\nsecret,Payments API key rotation,Backend,${addDays(t, 90)},90,30|7|1,Name and date only — never the value\n`); }}>Download template</button>
       </div>
       <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={async e => {
         const f = e.target.files?.[0]; if (f) setPreview(itemsFromCsv(await f.text())); e.target.value = '';
@@ -359,12 +401,16 @@ function VaultScreen(p: { items: WatchItem[]; settings: Settings; setSettings: (
       </div>
       <input ref={restoreRef} type="file" accept=".json,application/json" hidden onChange={async e => {
         const f = e.target.files?.[0]; if (!f) return;
-        try { const j = JSON.parse(await f.text()); if (Array.isArray(j.items)) p.onRestore(j.items); } catch { alert('That file is not a RenewWatch backup.'); }
+        try { const j = JSON.parse(await f.text());
+          const { items: valid, rejected } = validateItems(j.items);
+          if (!valid.length) { alert('No valid records in that file — nothing was restored.'); }
+          else { p.onRestore(valid); if (rejected) alert(`Restored ${valid.length} records. ${rejected} malformed or secret-looking record(s) were refused.`); }
+        } catch { alert('That file is not a RenewWatch backup.'); }
         e.target.value = '';
       }} />
       <div className="insp-actions">
-        <button className="btn btn-ghost" onClick={p.onSample}>Add sample records</button>
-        <button className="btn btn-ghost" onClick={p.onClearSamples}>Clear samples</button>
+        <button className="btn btn-ghost" onClick={p.onSample}>{p.sampleCount ? 'Reload SAMPLE company (fresh dates)' : 'Load SAMPLE company'}</button>
+        <button className="btn btn-ghost" disabled={!p.sampleCount} onClick={p.onClearSamples}>Clear SAMPLE records{p.sampleCount ? ` (${p.sampleCount})` : ''}</button>
       </div>
     </section>
     <section className="panel"><h2>Settings</h2>
@@ -375,6 +421,14 @@ function VaultScreen(p: { items: WatchItem[]; settings: Settings; setSettings: (
         <input value={p.settings.defaultThresholds} onChange={e => p.setSettings({ ...p.settings, defaultThresholds: e.target.value })} /></label>
       <p className="muted">Owners in ledger: {p.owners.join(', ') || 'none yet'}.</p>
     </section>
+    <section className="panel"><h2>Honest limits</h2>
+      <ul className="limits">
+        <li>Reminders fire on this device only — if the app is uninstalled or notifications are off, nothing can warn you. Export a backup regularly.</li>
+        <li>The live probe reads public RDAP/CT records; it cannot prove what certificate a server presents right now, and some registries block in-app reads.</li>
+        <li>RenewWatch tracks dates you log — it cannot renew anything for you, and a wrong date logged is a wrong reminder.</li>
+        <li>SAMPLE records are fictional and always labelled; they never mix silently with your real records.</li>
+      </ul>
+    </section>
     <section className="panel"><h2>Privacy</h2>
       <p className="muted">Offline-first, zero telemetry, no account, no RenewWatch server. Records are stored in this
         app's local storage. The only network calls are the live probe's public RDAP / CT-log lookups for hostnames
@@ -383,6 +437,7 @@ function VaultScreen(p: { items: WatchItem[]; settings: Settings; setSettings: (
   </div>;
 }
 
+let webNotified = false;
 async function scheduleNotifications(items: WatchItem[], enabled: boolean) {
   try {
     const { Capacitor } = await import('@capacitor/core');
@@ -403,8 +458,10 @@ async function scheduleNotifications(items: WatchItem[], enabled: boolean) {
       return;
     }
   } catch { /* web fallback below */ }
-  if (enabled && 'Notification' in window && Notification.permission === 'granted') {
-    const due = items.filter(i => { const d = daysRemaining(i.expiresOn); return d <= 7; });
+  if (enabled && !webNotified && 'Notification' in window && Notification.permission === 'granted') {
+    const due = items.filter(i => daysRemaining(i.expiresOn) <= 7)
+      .sort((a, b) => daysRemaining(a.expiresOn) - daysRemaining(b.expiresOn));
+    if (due.length) webNotified = true;
     if (due.length) new Notification('RenewWatch', { body: `${due.length} record(s) expire within 7 days. Soonest: ${due[0].name} (${due[0].expiresOn}).` });
   }
 }

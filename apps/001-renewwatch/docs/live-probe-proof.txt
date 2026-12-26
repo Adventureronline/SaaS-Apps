@@ -1,2 +1,5 @@
-example.com: domain expires 2027-08-13 (RDAP https://rdap.verisign.com/com/v1/) | latest CT cert expires 2027-02-22, issuer SSL.com, issued 2026-11-24
-google.com: domain expires 2028-09-14 (RDAP https://rdap.verisign.com/com/v1/) | latest CT cert expires 2027-01-13, issuer Google Trust Services, issued 2026-10-15
+google.com: domain expires 2028-09-14 (RDAP https://rdap.verisign.com/com/v1/) | latest-expiring valid CT cert expires 2027-03-21, issuer Google Trust Services, issued 2026-12-21, coverage exact
+youtube.com: domain expires 2027-02-15 (RDAP https://rdap.verisign.com/com/v1/) | latest-expiring valid CT cert expires 2027-03-21, issuer Google Trust Services, issued 2026-12-21, coverage exact
+ganibook.com: domain expires 2027-10-07 (RDAP https://rdap.verisign.com/com/v1/) | latest-expiring valid CT cert expires 2027-03-19, issuer Google Trust Services, issued 2026-12-19, coverage exact
+en.wikipedia.org: domain UNKNOWN (HTTP 403) | latest-expiring valid CT cert expires 2027-03-08, issuer Let's Encrypt, issued 2026-12-08, coverage wildcard *.wikipedia.org
+this-domain-does-not-exist-xyz123.com: domain UNKNOWN (HTTP 404) | cert UNKNOWN (no currently-valid logged cert covers it)
