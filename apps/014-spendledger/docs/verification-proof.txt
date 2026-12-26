@@ -1,0 +1,37 @@
+SpendScope v0.2.0 verification proof (2026-12-26)
+
+FX SOURCE (live-fx-proof.txt capture, same day)
+GET https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR,GBP,INR
+{"amount":1.0,"base":"USD","date":"2026-12-24","rates":{"EUR":0.93502,"GBP":0.78278,"INR":92.89}}
+ECB daily reference (business days), no key. App fetches base=USD symbols=EUR,GBP,INR,JPY,AUD,CAD,
+caches rates+ECB date, labels SAMPLE RATES before any fetch, STALE if ECB date >4d old or refresh
+fails, otherwise live with the ECB date. A fresh re-fetch during this audit session failed in the
+audit tool and was not retried; the same-day capture above is the audited rate set.
+
+HAND CALC vs APP (sample portfolio, now=2026-12-26, home=USD, rates above)
+Figma EUR675/mo -> 675/0.93502 = $721.91/mo
+Monthly run-rate 750(Slack)+500(Teams 6000/12)+400(Notion)+350(Confluence)+700(GitHub 8400/12)+721.91 = $3,421.91
+Annualized = $41,062.92
+Overlap Chat: Slack $15/seat, Teams $10/seat, 50 seats -> keeper $500/mo, save ceiling $750/mo
+Overlap Docs/Wiki: Notion $10/seat, Confluence $10/seat, max 40 seats -> keeper $400/mo, save $350/mo
+Vendor concentration: Microsoft (Teams 500 + GitHub 700) = $1,200 = 35.1% of spend
+Forecast base (monthly tools) 750+400+350+721.91 = $2,221.91 -> $2,222/mo
+Teams annual lump $6,000 on renewal 2027-01-13 (+18d); GitHub $8,400 on 2027-04-25 (+120d)
+Forecast Dec2026..Nov2027 = [2222,8222,2222,2222,10622,2222,2222,2222,2222,2222,2222,2222], sum $41,064
+Cross-currency: USD750 -> INR 69,667.50; EUR675 -> INR 67,058.19 (via USD pivot, same formula both sides)
+Locked in src/lib.test.ts "exact audit vs hand calc at captured ECB rates" and server pytest
+(per-seat save_if_one=750, forecast lump, SAMPLE RATES label).
+
+BUGS FIXED IN THIS PASS
+- Forecast month labels used toISOString (UTC) -> shifted a month in IST; now local labels.
+- Annual/quarterly lump counted in current month even if renewal day already passed; now actual
+  occurrence dates, next cycle counted instead. Non-auto-renew stops at term end.
+- Overlap save assumed keeping priciest tool regardless of seats; now cheapest per-seat x largest
+  seat count, priciest fallback without seats, basis shown. Duplicate rows != overlap; category
+  and vendor grouping case-insensitive.
+- Renewal "days" used 24h ceiling (yesterday could read 0d); now calendar days, invalid dates flagged.
+- Sample renewal dates were frozen at first store and rotted into the past; now relative to today,
+  refreshed when stored portfolio is all-sample, banner + SAMPLE tags + removal.
+- Built-in FX approximations looked like cached live rates; now SAMPLE/STALE/live labelling everywhere.
+- Empty portfolio claimed "looks clean"; now honest empty state with next steps on every tab.
+- CSV: quoted commas broke import, commas in names broke export; both fixed, formula-safe kept.

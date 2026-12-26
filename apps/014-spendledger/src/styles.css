@@ -27,3 +27,15 @@ button:hover{border-color:#4ade80}button.on,button.primary{background:#22c55e;co
 footer{color:#5f8a70;text-align:center;padding:18px;font-size:13px}
 @media(max-width:820px){.grid4,.grid2,.grid3{grid-template-columns:1fr}.bar-row{grid-template-columns:110px 1fr 70px}nav{margin-left:0}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.banner{background:#2a1f05;border:1px solid #f59e0b;color:#fde68a;border-radius:8px;padding:10px 14px;margin-bottom:14px}
+.banner button{margin-left:8px;padding:4px 10px}
+.fxpill{border:1px solid #22c55e66;border-radius:20px;padding:2px 10px;font-size:12px;font-family:Consolas,monospace}
+.fxpill.live{color:#4ade80;border-color:#22c55e}
+.fxpill.stale{color:#fbbf24;border-color:#f59e0b}
+.fxpill.sample{color:#f87171;border-color:#ef4444}
+.card.empty{text-align:left;border-style:dashed}
+.card.empty p{color:#8fc7a6;max-width:640px}
+.overlap-row{grid-template-columns:200px 1fr 150px}
+.overlap-row .save{color:#fbbf24;text-align:right}
+@media(max-width:820px){.grid4{grid-template-columns:1fr 1fr}.overlap-row{grid-template-columns:1fr}.overlap-row .save{text-align:left}}
+@media(max-width:480px){.grid4{grid-template-columns:1fr}.wrap{padding:14px}.card.big b{font-size:28px}h1{font-size:22px}}

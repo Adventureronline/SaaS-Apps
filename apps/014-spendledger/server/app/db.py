@@ -2,7 +2,7 @@ import os,sqlite3,pathlib
 SCHEMA=["CREATE TABLE IF NOT EXISTS subs(id TEXT PRIMARY KEY,tool TEXT NOT NULL,vendor TEXT,category TEXT,owner TEXT,department TEXT,amount REAL,currency TEXT,cycle TEXT,seats INT,renewal TEXT,notice_days INT,contract_end TEXT,auto_renew INT,criticality TEXT)"]
 class DB:
  def __init__(self,url=None):
-  self.url=url or os.environ.get("DATABASE_URL","sqlite:///spendledger.db");self.pg=self.url.startswith("postgres")
+  self.url=url or os.environ.get("DATABASE_URL","sqlite:///spendscope.db");self.pg=self.url.startswith("postgres")
   if self.pg:
    import psycopg;from psycopg.rows import dict_row;self.conn=psycopg.connect(self.url,row_factory=dict_row,autocommit=True)
    schema=pathlib.Path(__file__).parent.parent.joinpath("schema.sql")

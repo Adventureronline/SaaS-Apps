@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "SpendLedger",
-  "version": "0.1.0",
-  "identifier": "com.adventurer.spendledger",
+  "productName": "SpendScope",
+  "version": "0.2.0",
+  "identifier": "com.adventurer.spendscope",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "SpendLedger \u2014 SaaS Subscription Intelligence",
+        "title": "SpendScope \u2014 SaaS Subscription Intelligence",
         "width": 1240,
         "height": 840,
         "minWidth": 380,

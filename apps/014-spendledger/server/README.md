@@ -1,5 +1,5 @@
-# SpendLedger server (Python companion)
-FastAPI + PostgreSQL (SQLite fallback) + Docker. Mirrors portfolio-intelligence logic server-side: overlap categories, vendor concentration (HHI), notice-passed and no-owner findings, FX conversion with unknown currencies excluded (never guessed).
+# SpendScope server (Python companion)
+FastAPI + PostgreSQL (SQLite fallback) + Docker. Mirrors portfolio-intelligence logic server-side: per-seat overlap ceilings, vendor concentration (HHI), renewal radar, 12-month cash forecast, duplicate/notice-passed/no-owner findings, FX conversion with unknown currencies excluded (never guessed) and default rates labelled SAMPLE RATES until caller supplies eur/gbp/inr.
 
 ## Run
 ```bash

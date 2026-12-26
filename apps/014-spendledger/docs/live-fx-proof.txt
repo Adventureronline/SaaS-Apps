@@ -1,4 +1,5 @@
-SpendLedger live FX proof 2026-12-26T14:13:54Z
+SpendScope live FX proof 2026-12-26T14:13:54Z
 GET https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR,GBP,INR
 {"amount":1.0,"base":"USD","date":"2026-12-24","rates":{"EUR":0.93502,"GBP":0.78278,"INR":92.89}}
 ECB daily reference rates, CORS-open, no key. App caches rates + date, labels stale on fetch failure, excludes unknown currencies from totals (never guessed).
+v0.2.0 labelling: no fetch yet = SAMPLE RATES; ECB date >4d old or failed refresh = STALE; otherwise live with ECB date. Server /intelligence labels default rates SAMPLE RATES too.
