@@ -1,0 +1,30 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_PATH: /data/integrationpulse.db
+    volumes:
+      - pulse-data:/data
+    depends_on:
+      - redis
+  worker:
+    build: .
+    command: ["python", "-m", "app.worker"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_PATH: /data/integrationpulse.db
+    volumes:
+      - pulse-data:/data
+    depends_on:
+      - redis
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+volumes:
+  pulse-data:
+  redis-data:

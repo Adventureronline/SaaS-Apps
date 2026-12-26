@@ -23,6 +23,15 @@ Unsigned free builds — SmartScreen / unknown-apps warnings expected.
 - CSV import/export (token query params redacted, formula-neutralized),
   JSON backup/restore, printable report, down/recovered alerts while open
 
+## Stack
+**Frontend/app:** React + TypeScript + Vite, Capacitor (Android), Tauri/Rust
+(Windows), GitHub Actions CI/CD.
+**Backend (retrofit v0.2, `server/`):** Python + FastAPI companion API,
+SQLite schema (integrations/checks/incidents), Redis check queue + worker,
+Docker Compose (`docker compose up` in `server/`), pytest. Same
+classification/incident/uptime rules server-side, SSRF-guarded checks —
+see `server/README.md`.
+
 ## Honest limits
 - **No secrets/custom headers v1** — public health/status endpoints only.
   Credentials in URL rejected; metadata/link-local blocked; localhost/LAN
