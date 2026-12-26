@@ -1,0 +1,88 @@
+name: Build VaultVerify
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'vaultverify-v*'
+    paths:
+      - 'apps/013-vaultverify/**'
+      - '.github/workflows/build-vaultverify.yml'
+
+permissions:
+  contents: write
+
+env:
+  APP_DIR: apps/013-vaultverify
+  APP_NAME: VaultVerify
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/013-vaultverify
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/013-vaultverify/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/013-vaultverify/src-tauri -> target
+      - run: npm ci
+      - run: npm run icons
+      - run: npm run build
+      - run: npx tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaultverify-windows
+          path: |
+            apps/013-vaultverify/src-tauri/target/release/bundle/nsis/*.exe
+            apps/013-vaultverify/src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+      - if: startsWith(github.ref, 'refs/tags/vaultverify-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            apps/013-vaultverify/src-tauri/target/release/bundle/nsis/*.exe
+            apps/013-vaultverify/src-tauri/target/release/bundle/msi/*.msi
+          fail_on_unmatched_files: true
+
+  build-android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/013-vaultverify
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/013-vaultverify/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run icons
+      - run: npm run build
+      - run: npx cap add android || true
+      - run: npx cap sync android
+      - name: Build debug APK
+        working-directory: apps/013-vaultverify/android
+        run: ./gradlew assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaultverify-android
+          path: apps/013-vaultverify/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - if: startsWith(github.ref, 'refs/tags/vaultverify-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: apps/013-vaultverify/android/app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
