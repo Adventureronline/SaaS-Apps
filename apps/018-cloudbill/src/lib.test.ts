@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   analyze, convert, dedupeRows, guard, makeSample, migrateStorage, monthStart,
-  parseAmount, parseCSV, parseCSVWithReport, parseDate, sanitizeRates, toCSV,
+  parseAmount, parseCSV, parseCSVWithReport, parseDate, parseFxV1, parseFxV2,
+  sanitizeRates, toCSV,
 } from './lib';
 
 describe('cloudbill sample', () => {
@@ -194,6 +195,37 @@ describe('cloudbill real bill export variants', () => {
     ].join('\n');
     const r = parseCSV(csv);
     expect(r[0]).toMatchObject({ provider: 'Azure', service: 'Virtual Machines', amount: 55.1, currency: 'GBP', team: 'platform' });
+  });
+  it('Frankfurter v2 payload: core required, oldest date wins, junk dropped', () => {
+    const rows = [
+      { date: '2026-12-27', base: 'USD', quote: 'EUR', rate: 0.93527 },
+      { date: '2026-12-27', base: 'USD', quote: 'GBP', rate: 0.78211 },
+      { date: '2026-12-27', base: 'USD', quote: 'INR', rate: 92.79 },
+      { date: '2026-12-27', base: 'USD', quote: 'JPY', rate: 161.95 },
+      { date: '2026-12-26', base: 'USD', quote: 'BRL', rate: 5.653 },
+      { date: '2026-12-27', base: 'USD', quote: 'BTC', rate: 0.00002 },
+      { date: '2026-12-27', base: 'EUR', quote: 'AUD', rate: 1.64 },
+    ];
+    const fx = parseFxV2(rows);
+    expect(fx?.date).toBe('2026-12-26'); // oldest of the set, honestly labelled
+    expect(fx?.rates).toMatchObject({ USD: 1, INR: 92.79, BRL: 5.653 });
+    expect(fx?.rates.BTC).toBeUndefined();
+    expect(fx?.rates.AUD).toBeUndefined();
+    // missing / bad core currency or impossible date rejects the payload
+    expect(parseFxV2(rows.slice(0, 3))).toBeNull();
+    expect(parseFxV2(rows.map(r => r.quote === 'JPY' ? { ...r, rate: -1 } : r))).toBeNull();
+    expect(parseFxV2(rows.map(r => r.quote === 'INR' ? { ...r, date: '2026-02-30' } : r))).toBeNull();
+    expect(parseFxV2({ rates: {} })).toBeNull();
+    expect(parseFxV2([])).toBeNull();
+  });
+  it('Frankfurter v1 fallback payload validation', () => {
+    const good = { amount: 1.0, base: 'USD', date: '2026-12-24',
+      rates: { EUR: 0.93502, GBP: 0.78278, INR: 92.89, JPY: 161.95, AUD: 1.5345 } };
+    expect(parseFxV1(good)).toMatchObject({ date: '2026-12-24', rates: { USD: 1, AUD: 1.5345 } });
+    expect(parseFxV1({ ...good, base: 'EUR' })).toBeNull();
+    expect(parseFxV1({ ...good, amount: 100 })).toBeNull();
+    expect(parseFxV1({ ...good, date: '2026-13-01' })).toBeNull();
+    expect(parseFxV1({ ...good, rates: { EUR: 0.93502 } })).toBeNull();
   });
   it('JPY conversion with Frankfurter-shaped rates (USD absent = base)', () => {
     const rates = sanitizeRates({ EUR: 0.93502, GBP: 0.78278, INR: 92.89, JPY: 161.95 });

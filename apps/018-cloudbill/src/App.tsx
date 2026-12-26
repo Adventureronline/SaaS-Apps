@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import {
-  Row, Rates, STORAGE_KEYS, analyze, dedupeRows, makeSample, migrateStorage,
-  parseCSVWithReport, sanitizeRates, toCSV,
+  FX_QUOTES, Row, Rates, STORAGE_KEYS, analyze, dedupeRows, makeSample,
+  migrateStorage, parseCSVWithReport, parseFxV1, parseFxV2, sanitizeRates,
+  toCSV,
 } from './lib';
 
 const HOME_CURRENCIES = ['USD', 'INR', 'EUR', 'GBP', 'JPY'];
@@ -58,25 +59,31 @@ export default function App() {
   const fx = async () => {
     setFxBusy(true);
     try {
-      const r = await fetch('https://api.frankfurter.dev/v1/latest?base=USD');
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const d = await r.json();
-      // Frankfurter v1: {amount:1, base:'USD', date, rates:{...}} — USD itself
-      // is absent from rates (it is the base), so sanitizeRates pins USD=1.
-      if (d?.base !== 'USD' || d?.amount !== 1 || !/^\d{4}-\d{2}-\d{2}$/.test(d?.date ?? '')) {
-        throw new Error('bad FX payload');
+      // Primary: Frankfurter v2 (v1 is deprecated and lags by ECB business
+      // days — re-checked 2026-12-26: v2 core date 2026-12-27 vs v1
+      // 2026-12-24). Fallback: v1. A payload that fails validation never
+      // overwrites a good cache.
+      let payload = null as ReturnType<typeof parseFxV2>;
+      let source = 'Frankfurter v2';
+      try {
+        const r = await fetch(`https://api.frankfurter.dev/v2/rates?base=USD&quotes=${FX_QUOTES.join(',')}`);
+        if (r.ok) payload = parseFxV2(await r.json());
+      } catch { /* fall through to v1 */ }
+      if (!payload) {
+        source = 'Frankfurter v1 (fallback)';
+        const r = await fetch('https://api.frankfurter.dev/v1/latest?base=USD');
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        payload = parseFxV1(await r.json());
       }
-      const fresh = sanitizeRates({ USD: 1, ...(d?.rates ?? {}) });
-      if (!['INR', 'EUR', 'GBP', 'JPY'].every(c => fresh[c] > 0)) throw new Error('FX payload missing core currencies');
-      const nr = { ...rates, ...fresh }; // merge: never lose a cached currency
-      setRates(nr); setFxDate(d.date);
-      store(STORAGE_KEYS.rates, nr); store(STORAGE_KEYS.fxDate, d.date);
-      setMsg(`Live FX updated — ECB reference date ${d.date}`);
+      if (!payload) throw new Error('bad FX payload');
+      const nr = { ...rates, ...payload.rates }; // merge: never lose a cached currency
+      setRates(nr); setFxDate(payload.date);
+      store(STORAGE_KEYS.rates, nr); store(STORAGE_KEYS.fxDate, payload.date);
+      setMsg(`Live FX updated — ${source} reference date ${payload.date}`);
     } catch {
       setMsg(`FX fetch failed — cached rates kept, labelled “${fxDate}”`);
     } finally { setFxBusy(false); }
   };
-
   const imp = (f: File) => f.text().then(t => {
     const report = parseCSVWithReport(t);
     if (!report.rows.length) {
@@ -254,7 +261,7 @@ export default function App() {
             ))}
             <button onClick={fx} disabled={fxBusy}>{fxBusy ? 'Fetching FX…' : 'Fetch live FX'}</button>
           </div>
-          <p className="dim">Frankfurter/ECB reference, date {fxDate}. Currencies without a rate are excluded from totals, never guessed.</p>
+          <p className="dim">Frankfurter reference rates (v2 primary, v1 fallback), oldest rate date {fxDate}. Currencies without a rate are excluded from totals, never guessed.</p>
 
           <h3>Rows ({visibleRows.length}{filter ? ` of ${rows.length}` : ''})</h3>
           <input className="search" type="search" placeholder="Filter by provider, resource, team…"
@@ -275,7 +282,7 @@ export default function App() {
       )}
 
       <footer>
-        CloudBill v0.1.0 · local-first, no cloud account connection v1 — bill import only ·
+        CloudBill v0.2.0 · local-first, no cloud account connection v1 — bill import only ·
         Backend: Python FastAPI + PostgreSQL in server/
       </footer>
     </div>

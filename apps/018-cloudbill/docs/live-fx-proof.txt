@@ -1,23 +1,41 @@
 CloudBill live-input proof
-Generated: 2026-12-26T15:34:25Z
+Generated: 2026-12-26T15:34:25Z; FX re-checked 2026-12-26T17:06:52Z
 
-== FX primary source: Frankfurter (ECB reference rates, no key) ==
+== FX primary source: Frankfurter v2 (no key, CORS access-control-allow-origin: *) ==
+GET https://api.frankfurter.dev/v2/rates?base=USD&quotes=INR,EUR,GBP,JPY
+HTTP 200  [{"date":"2026-12-27","base":"USD","quote":"EUR","rate":0.93527},
+           {"date":"2026-12-27","base":"USD","quote":"GBP","rate":0.78211},
+           {"date":"2026-12-27","base":"USD","quote":"INR","rate":92.79},
+           {"date":"2026-12-27","base":"USD","quote":"JPY","rate":161.95}]
+App requests the full 29-currency ECB set (FX_QUOTES in src/lib.ts), so a
+bill in AUD/CAD/CHF/... converts too; that full set returned 29 rows dated
+2026-12-26..27, and the app labels FX with the oldest date in the set.
+
+== FX fallback: Frankfurter v1 (deprecated, staler) ==
 GET https://api.frankfurter.dev/v1/latest?base=USD&symbols=INR,EUR,GBP,JPY
-HTTP 200  {"amount": 1.0, "base": "USD", "date": "2026-12-24", "rates": {"EUR": 0.93502, "GBP": 0.78278, "INR": 92.89, "JPY": 161.95}}
-GET https://api.frankfurter.dev/v1/latest?base=USD  -> base=USD amount=1.0 date=2026-12-24 rates=29 currencies
-Note: USD is absent from rates because it is the base; CloudBill pins USD=1 (sanitizeRates).
-App validates base=USD, amount=1, ISO date, and INR/EUR/GBP/JPY all present before replacing cache; merges over cached rates so no currency is lost.
+HTTP 200  {"amount":1.0,"base":"USD","date":"2026-12-24",
+           "rates":{"EUR":0.93502,"GBP":0.78278,"INR":92.89,"JPY":161.95}}
+Headers: deprecation: @1779103800
+         link: <https://api.frankfurter.dev/v2/rates>; rel="successor-version"
+Freshness verdict (same fix as SeatWarden): v2 core rate date 2026-12-27
+beats v1 2026-12-24 (ECB business-day lag), so v2 is primary, v1 fallback.
+Note: USD is absent from rates because it is the base; CloudBill pins USD=1.
+App validates base=USD, core INR/EUR/GBP/JPY present and positive, and real
+ISO dates (parseFxV2/parseFxV1, unit-tested) before replacing cache; merges
+over cached rates so no currency is lost. A failed/invalid fetch keeps the
+cached rates with their date label.
 
-Conversion checks (amount / rate[from] * rate[to], rates above):
-  100 USD -> INR 9289.00
-  100 USD -> EUR 93.5020
-  100 USD -> GBP 78.2780
+Conversion checks (amount / rate[from] * rate[to], v2 rates above):
+  100 USD -> INR 9279.00
+  100 USD -> EUR 93.5270
+  100 USD -> GBP 78.2110
   100 USD -> JPY 16195.00
-  210 EUR (sample Azure backups) -> USD 224.59 -> INR 20862.55
-  100 GBP -> JPY 20689.08
-  16195 JPY -> INR 9289.00
+  210 EUR (sample Azure backups) -> USD 224.53 -> INR 20834.52
+  420 USD (sample idle old-worker) -> INR 38971.80
+  100 GBP -> JPY 20706.81
+  16195 JPY -> INR 9279.00
 
-== Real bill CSV header variants (parser fixtures in src/lib.test.ts, 21 tests passing) ==
+== Real bill CSV header variants (parser fixtures in src/lib.test.ts) ==
 AWS CUR legacy:      bill/BillingPeriodStartDate, lineItem/UsageStartDate, product/ProductName,
                      lineItem/ResourceId, lineItem/UnblendedCost, lineItem/CurrencyCode,
                      resourceTags/user:team -> provider AWS, team/env from per-tag columns;
@@ -34,4 +52,4 @@ Generic:             quoted commas/escaped quotes/embedded newlines, BOM, ;/tab 
                      $1,240.50 and 1.240,50 amounts, exact-duplicate drop + invalid amount/date skip counts.
 
 Honest limits: credits/refund negative lines are skipped (GCP credits_total is netted);
-utilisation only as good as imported data; FX is ECB daily reference, not intraday market.
+utilisation only as good as imported data; FX is daily reference rates, not intraday market.

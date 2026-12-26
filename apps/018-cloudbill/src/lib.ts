@@ -382,6 +382,58 @@ export function convert(r: Row, home: string, rates: Rates): number | null {
   return Number.isFinite(v) ? v : null;
 }
 
+/** Currencies requested from Frankfurter: the v1 ECB set (29), so a bill in
+ *  AUD/CAD/CHF/... converts too, not only the home-currency five. */
+export const FX_QUOTES = [
+  'AUD', 'BRL', 'CAD', 'CHF', 'CNY', 'CZK', 'DKK', 'EUR', 'GBP', 'HKD',
+  'HUF', 'IDR', 'ILS', 'INR', 'ISK', 'JPY', 'KRW', 'MXN', 'MYR', 'NOK',
+  'NZD', 'PHP', 'PLN', 'RON', 'SEK', 'SGD', 'THB', 'TRY', 'ZAR',
+] as const;
+const FX_CORE = ['INR', 'EUR', 'GBP', 'JPY'];
+
+export interface FxPayload { rates: Rates; date: string }
+
+function isRealISODate(s: unknown): s is string {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(s + 'T00:00:00Z');
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+/** Frankfurter v2: [{date, base:'USD', quote, rate}, ...] — primary source
+ *  (v1 carries a Deprecation header pointing at v2 and lags by ECB
+ *  business days). Date returned is the oldest rate date in the set, so
+ *  the label never claims fresher than the stalest rate used. Any bad
+ *  core row rejects the whole payload; a bad non-core row is dropped. */
+export function parseFxV2(j: unknown): FxPayload | null {
+  if (!Array.isArray(j) || !j.length) return null;
+  const rates: Rates = { USD: 1 };
+  let date = '';
+  for (const row of j as Record<string, unknown>[]) {
+    if (!row || row.base !== 'USD' || typeof row.quote !== 'string') continue;
+    const quote = row.quote;
+    if (!(FX_QUOTES as readonly string[]).includes(quote)) continue;
+    const ok = typeof row.rate === 'number' && Number.isFinite(row.rate) && row.rate > 0
+      && isRealISODate(row.date);
+    if (!ok) {
+      if (FX_CORE.includes(quote)) return null;
+      continue;
+    }
+    rates[quote] = row.rate as number;
+    const d = row.date as string;
+    if (!date || d < date) date = d;
+  }
+  return FX_CORE.every(c => rates[c] > 0) && date ? { rates, date } : null;
+}
+
+/** Frankfurter v1 fallback: {amount:1, base:'USD', date, rates:{...}} —
+ *  USD itself is absent from rates (it is the base), so USD is pinned to 1. */
+export function parseFxV1(j: unknown): FxPayload | null {
+  const d = j as { base?: unknown; amount?: unknown; date?: unknown; rates?: unknown } | null;
+  if (!d || d.base !== 'USD' || d.amount !== 1 || !isRealISODate(d.date)) return null;
+  const rates = sanitizeRates({ USD: 1, ...((d.rates ?? {}) as Record<string, unknown>) });
+  return FX_CORE.every(c => rates[c] > 0) ? { rates, date: d.date } : null;
+}
+
 /* ---------------- Storage migration (CostLedger -> CloudBill) ---------------- */
 
 export const STORAGE_KEYS = {
