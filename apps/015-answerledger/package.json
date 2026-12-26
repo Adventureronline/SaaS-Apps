@@ -6,7 +6,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
-  "description": "AnswerLedger \u2014 backup and recovery verification: restore drills, RTO/RPO, checksum proof. Local-first Windows + Android, Python FastAPI companion.",
+  "description": "AnswerLedger \u2014 security questionnaire automation from an approved answer bank. Local-first Windows + Android, Python FastAPI companion.",
   "devDependencies": {
     "@capacitor/cli": "^7.4.0",
     "@resvg/resvg-js": "^2.6.2",
