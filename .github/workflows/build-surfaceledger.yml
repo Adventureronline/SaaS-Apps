@@ -34,7 +34,7 @@ jobs:
         with:
           workspaces: apps/011-surfaceledger/src-tauri -> target
       - run: npm ci
-      - run: npm run make-icons
+      - run: npm run icons
       - run: npm run build
       - run: npx tauri build
       - uses: actions/upload-artifact@v4
@@ -70,7 +70,7 @@ jobs:
           java-version: 21
       - uses: android-actions/setup-android@v3
       - run: npm ci
-      - run: npm run make-icons
+      - run: npm run icons
       - run: npm run build
       - run: npx cap sync android
       - name: Build debug APK
