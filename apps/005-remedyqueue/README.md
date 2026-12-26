@@ -60,3 +60,10 @@ React + TypeScript + Vite, Capacitor (Android), Tauri (Windows).
 `npm test` (14 vitest tests) · `npm run build` · icons `node scripts/make-icons.mjs`.
 Installers are built by `.github/workflows/build-remedyqueue.yml` on tag
 `remedyqueue-v*`.
+
+## Stack
+React + TypeScript + Vite · Capacitor (Android) · Tauri/Rust (Windows) ·
+**SQL layer:** `db/schema.sqlite.sql` + `db/schema.postgres.sql` +
+`db/queries.sql` (priority queue, SLA overdue, owner workload, compliance %,
+aging) · **Python loader:** `tools/load_csv.py` imports scanner CSV into
+SQLite (dedupe CVE+asset), `tools/test_load_csv.py` pytest.

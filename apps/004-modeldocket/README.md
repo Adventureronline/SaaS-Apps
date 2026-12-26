@@ -70,3 +70,11 @@ npm test        # vitest
 npm run build   # tsc + vite
 node scripts/hf-proof.mjs
 ```
+
+## Stack
+React + TypeScript + Vite · Capacitor (Android) · Tauri/Rust (Windows) ·
+**Python + FastAPI companion API:** `server/` (Hugging Face metadata proxy,
+governance-lint endpoint, Dockerfile; `server/tests/` pytest, HF mocked) ·
+**PostgreSQL:** `db/schema.postgres.sql`, pgvector-ready for semantic model
+search. Run API: `cd server && pip install -r requirements.txt &&
+uvicorn app.main:app --reload` or `docker build -t modeldocket-api server`.
