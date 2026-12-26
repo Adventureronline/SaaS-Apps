@@ -1,5 +1,5 @@
 // Live checks — real network calls, honest failure states, never invented dates.
-import { EolCycle, SunsetHeaders, parseSunsetHeaders } from './lib';
+import { EolCycle, SunsetHeaders, parseSunsetHeaders, eolSlugFor, eolHintFor } from './lib';
 
 export interface EolResult {
   product: string;
@@ -10,7 +10,11 @@ export interface EolResult {
 
 /** Fetch lifecycle data from endoflife.date (public API, CORS-open, no key). */
 export async function fetchEol(product: string): Promise<EolResult> {
-  const slug = product.trim().toLowerCase().replace(/\s+/g, '-');
+  // Accept friendly names ("Node.js", "React") as well as raw slugs ("nodejs").
+  const slug = eolSlugFor(product) ?? product.trim().toLowerCase().replace(/\s+/g, '-');
+  if (!slug) throw new Error('Type a product first — e.g. nodejs, python, react, postgresql.');
+  const hint = eolHintFor(product);
+  if (hint && !eolSlugFor(product)) throw new Error(hint);
   const url = `https://endoflife.date/api/${encodeURIComponent(slug)}.json`;
   const res = await fetch(url, { headers: { Accept: 'application/json' } });
   if (res.status === 404) throw new Error(`endoflife.date has no product "${slug}". Try a slug like nodejs, python, react, postgresql.`);
@@ -37,6 +41,12 @@ export interface ProbeResult {
 export async function probeSunsetHeaders(rawUrl: string): Promise<ProbeResult> {
   let url = rawUrl.trim();
   if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { throw new Error('That is not a valid URL. Paste a full API address, e.g. https://api.example.com/v1/things.'); }
+  if (!/^https?:$/.test(parsed.protocol) || !parsed.hostname.includes('.')) {
+    throw new Error('Probe an http(s) API URL with a real hostname, e.g. https://api.example.com/v1/things.');
+  }
+  url = parsed.toString();
   const checkedAt = new Date().toISOString();
   let res: Response;
   try {
