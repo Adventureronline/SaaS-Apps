@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest'
 import {findings,coverage,parseCsv,importCsv,docsCsv,sampleDocs,isSample,isValidDate,daysTo,
  approvalBlockers,canApprove,filterDocs,normalizeDocs,validateEvidence,canonicalControl,
- canonicalFramework,frameworkCoverage,FRAMEWORKS,REQUIRED,Doc} from './lib'
+ canonicalFramework,frameworkCoverage,canonicalType,normalizeExpiryInput,detectDelimiter,FRAMEWORKS,REQUIRED,Doc} from './lib'
 const now=new Date(2026,11,26) // 2026-12-26 local
 const base:Doc={id:'x',title:'Doc',type:'Model Card',system:'Sys',owner:'Owner',approver:'Approver',
  status:'draft',framework:'EU AI Act',control:'',evidence:'https://docs.acme.com/evidence',expiry:'2027-06-30'}
@@ -80,7 +80,7 @@ describe('CSV import/export',()=>{
   expect(r.docs.map(d=>d.title)).toEqual(['Model Card A']);expect(r.duplicates).toBe(2)})
  it('invalid expiry is cleared + counted; approved-but-incomplete rows downgrade to draft',()=>{
   const csv=['title,type,system,owner,approver,status,evidence,expiry',
-   'Bad Date,Model Card,Sys,O,A,approved,https://example.com,31/12/2027',
+   'Bad Date,Model Card,Sys,O,A,approved,https://example.com,05/06/2027',
    'No Evidence,DPIA,Sys,O,A,approved,,2027-06-30',
    'Expired Approved,Risk Assessment,Sys,O,A,approved,https://example.com,2026-01-01',
    'Good,Transparency Notice,Sys,O,A,approved,https://example.com,2027-06-30'].join('\n')
@@ -163,3 +163,51 @@ describe('expiry logic on real calendar edges',()=>{
  it('time of day does not shift the day count',()=>{
   expect(daysTo('2026-12-27',new Date(2026,11,26,23,59))).toBe(1)
   expect(daysTo('2026-12-27',new Date(2026,11,26,0,1))).toBe(1)})})
+
+describe('deep-audit fixes',()=>{
+ it('self-approval is blocked (owner != approver, case-insensitive)',()=>{
+  expect(canApprove({...base,owner:'Jane Doe',approver:' jane  doe '},now)).toBe(false)
+  expect(approvalBlockers({...base,owner:'Jane',approver:'Jane'},now).join()).toContain('self-approval')
+  expect(canApprove({...base,owner:'Jane',approver:'CTO'},now)).toBe(true)})
+ it('loading a saved register preserves approved-but-expired history',()=>{
+  const saved=[{...base,status:'approved',expiry:'2026-01-01'}]
+  const loaded=normalizeDocs(saved,now,{preserveStatus:true,preserveExpiry:true})
+  expect(loaded.docs[0].status).toBe('approved');expect(loaded.downgraded).toBe(0)
+  expect(findings(loaded.docs,now).some(x=>x.kind==='Expired document')).toBe(true)
+  // …while importing the same record still downgrades it
+  expect(normalizeDocs(saved,now).docs[0].status).toBe('draft')
+  // SAMPLE mix survives a save/reload round-trip unchanged
+  const rt=normalizeDocs(JSON.parse(JSON.stringify(sampleDocs(now))),now,{preserveStatus:true,preserveExpiry:true})
+  expect(rt.docs.filter(d=>d.status==='approved')).toHaveLength(8)
+  expect(coverage(rt.docs,now)).toEqual(coverage(sampleDocs(now),now))})
+ it('system names group case/space-insensitively for coverage',()=>{
+  const docs=REQUIRED.map((t,i)=>({...base,id:String(i),title:t,type:t,status:'approved',
+   system:i%2?' copilot ':'Copilot'}))
+  const c=coverage(docs,now);expect(c.systems).toBe(1);expect(c.pct).toBe(100)})
+ it('type aliases/case count toward required coverage',()=>{
+  expect(canonicalType('model card')).toBe('Model Card')
+  expect(canonicalType('Data Protection Impact Assessment')).toBe('DPIA')
+  expect(canonicalType('ROPA')).toBe('Data Processing Record')
+  const docs=REQUIRED.map((t,i)=>({...base,id:String(i),title:t,status:'approved',
+   type:['model card','dpia','RISK ASSESSMENT','transparency notice','human oversight'][i]}))
+  expect(coverage(docs,now).pct).toBe(100)})
+ it('unambiguous import dates convert; ambiguous ones are rejected, never guessed',()=>{
+  expect(normalizeExpiryInput('2027-06-30')).toBe('2027-06-30')
+  expect(normalizeExpiryInput('31/12/2027')).toBe('2027-12-31')
+  expect(normalizeExpiryInput('12/31/2027')).toBe('2027-12-31')
+  expect(normalizeExpiryInput('2027/06/30')).toBe('2027-06-30')
+  expect(normalizeExpiryInput('30-Jun-2027')).toBe('2027-06-30')
+  expect(normalizeExpiryInput('05/06/2027')).toBe('')
+  expect(normalizeExpiryInput('31/02/2027')).toBe('')
+  expect(normalizeExpiryInput('next June')).toBe('')})
+ it('semicolon/tab CSV (EU Excel) and spreadsheet header variants import',()=>{
+  const semi='Document Title;Document Type;AI System;Owner Name;Approved By;Status;Evidence Link;Expiry Date\n'+
+   'Card;model card;Copilot;ML Lead;CTO;signed off;https://docs.acme.com/c;31/12/2027'
+  expect(detectDelimiter(semi)).toBe(';')
+  const r=importCsv(semi,[],now);expect(r.docs).toHaveLength(1)
+  expect(r.docs[0]).toMatchObject({type:'Model Card',status:'approved',expiry:'2027-12-31',approver:'CTO'})
+  const tab='title\ttype\tsystem\texpiry\nNotice\tTransparency Notice\tCopilot\t2027-06-30'
+  expect(importCsv(tab,[],now).docs[0].type).toBe('Transparency Notice')})
+ it('far-future review date is a low finding, not silent',()=>{
+  const f=findings([{...base,status:'approved',expiry:'2099-01-01'}],now)
+  expect(f.some(x=>x.kind==='Review date unusually far'&&x.severity==='low')).toBe(true)})})

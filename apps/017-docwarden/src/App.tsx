@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useState} from 'react'
 import {Doc,TYPES,REQUIRED,FRAMEWORKS,FRAMEWORK_NOTES,frameworkCoverage,validateEvidence,findings,coverage,importCsv,normalizeDocs,docsCsv,
- sampleDocs,isSample,isValidDate,daysTo,expiryLabel,approvalBlockers,canApprove,filterDocs,docKey} from './lib'
+ sampleDocs,isSample,isValidDate,daysTo,expiryLabel,approvalBlockers,canApprove,filterDocs,docKey,canonicalControl,systemNames} from './lib'
 
 const KEY='docwarden-v1',ONBOARDED='docwarden-onboarded-v1'
 const OLD_SAMPLE_IDS=new Set(['s1','s2','s3','s4'])
@@ -13,7 +13,7 @@ function load():Doc[]{
   // Pre-advance installs stored a 4-doc fixed-date sample; swap in the fresh
   // relative-date sample rather than leaving it to rot into all-expired.
   if(parsed.length&&parsed.every((d:Doc)=>OLD_SAMPLE_IDS.has(d.id)))return sampleDocs()
-  return normalizeDocs(parsed).docs
+  return normalizeDocs(parsed,new Date(),{preserveStatus:true,preserveExpiry:true}).docs
  }catch{return sampleDocs()}}
 
 const TABS=['Archive','Register','Frameworks','Data'] as const
@@ -23,7 +23,8 @@ export default function App(){
  const [msg,setMsg]=useState('')
  const [showOnboarding,setShowOnboarding]=useState(()=>{try{return !localStorage.getItem(ONBOARDED)}catch{return true}})
  const [confirmBlank,setConfirmBlank]=useState(false)
- const [q,setQ]=useState('');const [fSystem,setFSystem]=useState('');const [fStatus,setFStatus]=useState('')
+ const [q,setQ]=useState('');const [fSystem,setFSystem]=useState('');const [fStatus,setFStatus]=useState('');const [fFramework,setFFramework]=useState('')
+ const [pendingJson,setPendingJson]=useState<{docs:Doc[];note:string}|null>(null)
  const [fType,setFType]=useState('');const [sort,setSort]=useState('expiry')
  const [form,setForm]=useState({title:'',type:'Model Card',system:'',owner:'',approver:'',
   framework:'EU AI Act',control:'',evidence:'',expiry:''})
@@ -31,9 +32,9 @@ export default function App(){
  const now=useMemo(()=>new Date(),[])
  const f=useMemo(()=>findings(docs,now),[docs,now])
  const cov=useMemo(()=>coverage(docs,now),[docs,now])
- const systems=useMemo(()=>[...new Set(docs.map(d=>d.system).filter(Boolean))].sort(),[docs])
- const shown=useMemo(()=>filterDocs(docs,{q,system:fSystem,status:fStatus,type:fType,sort},now),
-  [docs,q,fSystem,fStatus,fType,sort,now])
+ const systems=useMemo(()=>systemNames(docs).sort(),[docs])
+ const shown=useMemo(()=>filterDocs(docs,{q,system:fSystem,status:fStatus,type:fType,framework:fFramework,sort},now),
+  [docs,q,fSystem,fStatus,fType,fFramework,sort,now])
  const sampleCount=docs.filter(isSample).length
  const expired=docs.filter(d=>isValidDate(d.expiry)&&daysTo(d.expiry,now)<0).length
  const badDates=docs.filter(d=>!isValidDate(d.expiry)).length
@@ -53,7 +54,7 @@ export default function App(){
   if(docs.some(d=>docKey(d)===docKey(form))){
    setMsg(`Already registered: "${form.title.trim()}" (${form.type} · ${form.system||'no system'}). Edit via remove + re-file, or change the title.`);return}
   setDocs([{...form,title:form.title.trim(),system:form.system.trim(),owner:form.owner.trim(),
-   approver:form.approver.trim(),evidence:form.evidence.trim(),control:form.control.trim(),
+   approver:form.approver.trim(),evidence:form.evidence.trim(),control:canonicalControl(form.framework,form.control),
    id:'doc-'+Date.now(),status:'draft'},...docs])
   setForm({...form,title:'',evidence:'',control:''})
   setMsg('Filed as draft. Approval needs owner, approver, a valid evidence link and an in-date expiry.')}
@@ -66,12 +67,14 @@ export default function App(){
   a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
  const importFile=(file:File)=>file.text().then(t=>{
   try{
-   if(file.name.toLowerCase().endsWith('.json')){
-    const r=normalizeDocs(JSON.parse(t),now);setDocs(r.docs)
-    setMsg(`Backup restored: ${r.docs.length} documents`+
+    if(file.name.toLowerCase().endsWith('.json')){
+    const r=normalizeDocs(JSON.parse(t),now)
+    const note=`${r.docs.length} documents`+
      (r.duplicates?`, ${r.duplicates} duplicates dropped`:'')+
      (r.invalidExpiry?`, ${r.invalidExpiry} invalid expiry dates cleared`:'')+
-     (r.downgraded?`, ${r.downgraded} approved-but-incomplete downgraded to draft`:'')+'.')
+     (r.downgraded?`, ${r.downgraded} approved-but-incomplete downgraded to draft`:'')
+    setPendingJson({docs:r.docs,note})
+    setMsg(`JSON backup ready (${note}). Restoring replaces your current ${docs.length} documents — confirm in Data, or keep your register.`)
    }else{
     const r=importCsv(t,docs,now);setDocs([...r.docs,...docs])
     setMsg(`Imported ${r.docs.length} documents`+
@@ -81,7 +84,7 @@ export default function App(){
      (r.skipped?`, skipped ${r.skipped} rows without a title`:'')+'.')
    }
   }catch{setMsg('Import failed — check the file format (CSV with a title column, or a DocWarden JSON backup).')}})
- const clearFilters=()=>{setQ('');setFSystem('');setFStatus('');setFType('')}
+ const clearFilters=()=>{setQ('');setFSystem('');setFStatus('');setFType('');setFFramework('')}
 
  return <div className="wrap">
   <header><div className="seal" aria-hidden="true">§</div>
@@ -102,7 +105,7 @@ export default function App(){
     <li><b>1 · Register each AI system&rsquo;s papers</b><span>Model card, DPIA, risk assessment, transparency
      notice and human-oversight plan per system — file them in Register or import a CSV in Data.</span></li>
     <li><b>2 · Approve only with proof</b><span>DocWarden blocks approval until a document has an owner, a named
-     approver, a valid evidence link and an in-date expiry.</span></li>
+     approver (not the owner — no self-approval), a valid evidence link and an in-date expiry.</span></li>
     <li><b>3 · Work the gap list</b><span>Archive ranks what is missing, expired or unapproved, so you fix the
      highest-risk gaps first and keep coverage climbing.</span></li>
    </ol>
@@ -176,10 +179,12 @@ export default function App(){
       </select></label>
     <label>Type<select value={fType} onChange={e=>setFType(e.target.value)}>
       <option value="">All types</option>{TYPES.map(t=><option key={t}>{t}</option>)}</select></label>
+    <label>Framework<select value={fFramework} onChange={e=>setFFramework(e.target.value)}>
+      <option value="">All frameworks</option>{Object.keys(FRAMEWORKS).map(t=><option key={t}>{t}</option>)}</select></label>
     <label>Sort by<select value={sort} onChange={e=>setSort(e.target.value)}>
       <option value="expiry">Expiry (soonest first)</option><option value="title">Title</option>
       <option value="system">AI system</option></select></label>
-    {(q||fSystem||fStatus||fType)&&<button onClick={clearFilters}>Clear filters</button>}
+    {(q||fSystem||fStatus||fType||fFramework)&&<button onClick={clearFilters}>Clear filters</button>}
    </section>
    <p className="note" role="status" aria-live="polite">Showing {shown.length} of {docs.length} documents
     {sampleCount>0&&<> · {sampleCount} SAMPLE</>}.</p>
@@ -226,10 +231,20 @@ export default function App(){
   </>}
 
   {tab==='Data'&&<section className="panel" aria-labelledby="data-title"><h2 id="data-title">Import / export</h2>
-   <p>CSV columns: title,type,system,owner,approver,status,framework,control,evidence,expiry.
-    Quoted fields (commas, quotes, line breaks) are supported. Imports are deduplicated against the
-    register, invalid expiry dates are cleared and reported, and approved-but-incomplete rows are
-    downgraded to draft — the approval gate applies to imports too.</p>
+   <p>CSV columns: title,type,system,owner,approver,status,framework,control,evidence,expiry
+    (spreadsheet header variants like “Document Title”, “AI System”, “Expiry Date” also work;
+    comma, semicolon and tab delimiters are auto-detected). Quoted fields (delimiters, quotes,
+    line breaks) are supported. Unambiguous dates (31/12/2027, 30-Jun-2027) convert to ISO;
+    ambiguous ones (05/06/2027) are cleared and reported, never guessed. Imports are deduplicated
+    against the register and approved-but-incomplete rows are downgraded to draft — the approval
+    gate (including no self-approval) applies to imports too. A JSON backup restore replaces the
+    whole register and asks for confirmation first.</p>
+   {pendingJson&&<div className="row" role="alert">
+    <button className="danger" onClick={()=>{setDocs(pendingJson.docs);setPendingJson(null);
+      setMsg(`Backup restored: ${pendingJson.note}.`)}}>
+      Confirm restore — replace {docs.length} documents with {pendingJson.docs.length}</button>
+    <button onClick={()=>{setPendingJson(null);setMsg('Restore cancelled — register unchanged.')}}>Keep my register</button>
+   </div>}
    <div className="row">
     <label className="filebtn">Import CSV / JSON
      <input type="file" accept=".csv,.json" hidden aria-label="Import CSV or JSON file"

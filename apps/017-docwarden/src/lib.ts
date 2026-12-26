@@ -86,6 +86,40 @@ export function canonicalFramework(name:string):string{
  if(n.includes('internal'))return'Internal'
  if(n.includes('ai act')||n==='eu')return'EU AI Act'
  return name.trim()}
+const TYPE_ALIASES:Record<string,string>={'policy':'AI Policy','ai policy':'AI Policy',
+ 'dpia':'DPIA','data protection impact assessment':'DPIA','privacy impact assessment':'DPIA',
+ 'model card':'Model Card','risk assessment':'Risk Assessment','ai risk assessment':'Risk Assessment',
+ 'data processing record':'Data Processing Record','record of processing':'Data Processing Record',
+ 'records of processing':'Data Processing Record','ropa':'Data Processing Record',
+ 'incident plan':'Incident Plan','incident response plan':'Incident Plan',
+ 'transparency notice':'Transparency Notice','user transparency notice':'Transparency Notice',
+ 'human oversight plan':'Human Oversight Plan','human oversight':'Human Oversight Plan',
+ 'oversight plan':'Human Oversight Plan'}
+/** Canonical document type: case/alias variants count toward required coverage. */
+export function canonicalType(name:string):string{
+ const n=normKey(name);if(!n)return'AI Policy'
+ return TYPES.find(t=>normKey(t)===n)||TYPE_ALIASES[n]||name.trim()}
+/**
+ * Import date normalization: ISO passes through; YYYY/MM/DD and
+ * 31-Dec-2027 convert; slash dates convert ONLY when unambiguous
+ * (one part >12) — 05/06/2027 could be 5 June or May 6, so it is
+ * rejected rather than guessed. Returns '' when unusable.
+ */
+export function normalizeExpiryInput(raw:string):string{
+ const v=(raw||'').trim();if(!v)return''
+ if(isValidDate(v))return v
+ const iso=(y:number,m:number,d:number)=>{
+  const out=`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`
+  return isValidDate(out)?out:''}
+ let m=/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(v)
+ if(m)return iso(+m[1],+m[2],+m[3])
+ m=/^(\d{1,2})[- ](jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[- ](\d{4})$/i.exec(v)
+ if(m)return iso(+m[3],'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(m[2].toLowerCase())/3+1,+m[1])
+ m=/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v)
+ if(m){const a=+m[1],b=+m[2]
+  if(a>12&&b<=12)return iso(+m[3],b,a)   // 31/12/2027 — only DMY possible
+  if(b>12&&a<=12)return iso(+m[3],a,b)}  // 12/31/2027 — only MDY possible
+ return''}
 /** Approved, in-date, gate-complete documents covering one framework control. */
 export function frameworkCoverage(docs:Doc[],framework:string,control:string,now=new Date()):number{
  return docs.filter(d=>canonicalFramework(d.framework)===framework&&
@@ -144,6 +178,8 @@ export function approvalBlockers(d:Doc,now=new Date()):string[]{
  if(!d.system.trim())out.push('an AI system')
  if(!d.owner.trim())out.push('a named owner')
  if(!d.approver.trim())out.push('a named approver')
+ else if(d.owner.trim()&&normKey(d.owner)===normKey(d.approver))
+  out.push('an approver different from the owner (no self-approval)')
  const ev=validateEvidence(d.evidence);if(!ev.ok&&ev.reason)out.push(ev.reason)
  if(!d.expiry.trim())out.push('an expiry / review date')
  else if(!isValidDate(d.expiry))out.push('a valid expiry date (YYYY-MM-DD)')
@@ -157,6 +193,7 @@ export function findings(docs:Doc[],now=new Date()):Finding[]{const out:Finding[
   else if(!isValidDate(d.expiry))out.push({id:d.id+'-badexp',kind:'Invalid expiry date',severity:'high',detail:`${d.title} has an unreadable expiry "${d.expiry}" — fix it to YYYY-MM-DD`})
   else if(n<0)out.push({id:d.id+'-exp',kind:'Expired document',severity:'high',detail:`${d.title} (${d.system||'no system'}) expired ${-n}d ago — review and re-approve`})
   else if(n<=30)out.push({id:d.id+'-soon',kind:'Expiring ≤30d',severity:'medium',detail:`${d.title} expires in ${n}d (${d.expiry})`})
+  else if(n>1826)out.push({id:d.id+'-far',kind:'Review date unusually far',severity:'low',detail:`${d.title} is not due for review until ${d.expiry} (${n}d) — check the date is not a typo`})
   if(d.status!=='approved')out.push({id:d.id+'-draft',kind:'Not approved',severity:'medium',detail:`${d.title} is ${d.status} — not evidence until approved`})
   else{const b=approvalBlockers(d,now).filter(x=>!x.startsWith('an in-date expiry'));if(b.length)out.push({id:d.id+'-gate',kind:'Approved but incomplete',severity:'high',detail:`${d.title} is marked approved but is missing ${b.join(', ')}`})}
   if(!d.owner.trim())out.push({id:d.id+'-owner',kind:'No owner',severity:'high',detail:`${d.title} has no owner`})
@@ -165,14 +202,18 @@ export function findings(docs:Doc[],now=new Date()):Finding[]{const out:Finding[
   else{const ev=validateEvidence(d.evidence)
    if(!ev.ok)out.push({id:d.id+'-evbad',kind:'Evidence link invalid',severity:'medium',detail:`${d.title} needs ${ev.reason}`})
    else if(ev.warning&&!isSample(d))out.push({id:d.id+'-evwarn',kind:'Evidence link warning',severity:'low',detail:`${d.title}: ${ev.warning}`})}}
- const systems=[...new Set(docs.map(d=>d.system.trim()).filter(Boolean))]
- for(const s of systems)for(const t of REQUIRED)
-  if(!docs.some(d=>d.system.trim()===s&&d.type===t&&d.status==='approved'&&canApprove(d,now)))
+ for(const s of systemNames(docs))for(const t of REQUIRED)
+  if(!docs.some(d=>normKey(d.system)===normKey(s)&&canonicalType(d.type)===t&&d.status==='approved'&&canApprove(d,now)))
    out.push({id:s+'-'+t,kind:'Missing required document',severity:'high',detail:`${s}: no approved, in-date ${t}`})
  return out.sort((a,b)=>({high:0,medium:1,low:2}[a.severity]-{high:0,medium:1,low:2}[b.severity]))}
-export function coverage(docs:Doc[],now=new Date()){const systems=[...new Set(docs.map(d=>d.system.trim()).filter(Boolean))]
+/** Distinct AI systems, case/space-insensitive ("Copilot" = " copilot "). */
+export function systemNames(docs:Doc[]):string[]{
+ const seen=new Map<string,string>()
+ for(const d of docs){const v=d.system.trim();if(v&&!seen.has(normKey(v)))seen.set(normKey(v),v)}
+ return[...seen.values()]}
+export function coverage(docs:Doc[],now=new Date()){const systems=systemNames(docs)
  const total=systems.length*REQUIRED.length
- const have=systems.reduce((n,s)=>n+REQUIRED.filter(t=>docs.some(d=>d.system.trim()===s&&d.type===t&&d.status==='approved'&&canApprove(d,now))).length,0)
+ const have=systems.reduce((n,s)=>n+REQUIRED.filter(t=>docs.some(d=>normKey(d.system)===normKey(s)&&canonicalType(d.type)===t&&d.status==='approved'&&canApprove(d,now))).length,0)
  return{systems:systems.length,have,total,pct:total?Math.round(have/total*100):0}}
 
 export type DocFilter={q?:string;system?:string;status?:string;type?:string;framework?:string;sort?:string}
@@ -191,41 +232,65 @@ export function filterDocs(docs:Doc[],f:DocFilter,now=new Date()):Doc[]{
 
 export const guard=(s:string)=>/^\s*[=+\-@\t\r]/.test(s)?"'"+s:s
 const csvCell=(v:string)=>{const s=guard(String(v??''));return/[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}
-/** RFC-4180-style rows: quoted commas, "" escapes, newlines inside quotes, BOM, CRLF. */
-export function parseCsvRows(text:string):string[][]{
+/** Delimiter from the header line: comma, semicolon (EU Excel) or tab. */
+export function detectDelimiter(text:string):string{
+ const first=(text.replace(/^\uFEFF/,'').split(/\r?\n/)[0]||'')
+ let best=',',bestN=-1
+ for(const d of [',',';','\t']){let n=0,q=false
+  for(const c of first){if(c==='"')q=!q;else if(c===d&&!q)n++}
+  if(n>bestN){bestN=n;best=d}}
+ return best}
+/** RFC-4180-style rows: quoted delimiters, "" escapes, newlines inside quotes, BOM, CRLF. */
+export function parseCsvRows(text:string,delimiter?:string):string[][]{
+ const delim=delimiter||detectDelimiter(text)
  const src=text.replace(/^\uFEFF/,'');const rows:string[][]=[];let row:string[]=[],cell='',quoted=false
  for(let i=0;i<src.length;i++){const c=src[i]
   if(quoted){if(c==='"'){if(src[i+1]==='"'){cell+='"';i++}else quoted=false}else cell+=c}
   else if(c==='"'&&cell==='')quoted=true
-  else if(c===','){row.push(cell);cell=''}
+  else if(c===delim){row.push(cell);cell=''}
   else if(c==='\n'||c==='\r'){if(c==='\r'&&src[i+1]==='\n')i++;row.push(cell);cell='';rows.push(row);row=[]}
   else cell+=c}
  if(cell!==''||row.length){row.push(cell);rows.push(row)}
  return rows.filter(r=>r.some(c=>c.trim()!==''))}
 export const docKey=(d:Pick<Doc,'title'|'type'|'system'>)=>
- [d.title,d.type,d.system].map(s=>s.trim().toLowerCase().replace(/\s+/g,' ')).join('|')
+ [d.title,canonicalType(d.type),d.system].map(s=>s.trim().toLowerCase().replace(/\s+/g,' ')).join('|')
 export type ImportReport={docs:Doc[];duplicates:number;invalidExpiry:number;downgraded:number;skipped:number}
 const clean=(v:unknown)=>typeof v==='string'?v.trim():v==null?'':String(v).trim()
 /** Normalize one raw record; approved-but-incomplete rows are downgraded to draft, never trusted. */
-export function normalizeDoc(raw:Partial<Doc>,now=new Date(),fallbackId=''): {doc:Doc;invalidExpiry:boolean;downgraded:boolean}|null{
+export type NormalizeOpts={preserveStatus?:boolean;preserveExpiry?:boolean}
+const APPROVED_WORDS=new Set(['approved','signed off','signed-off','authorised','authorized','approval granted'])
+export function normalizeDoc(raw:Partial<Doc>,now=new Date(),fallbackId='',opts:NormalizeOpts={}): {doc:Doc;invalidExpiry:boolean;downgraded:boolean}|null{
  const title=clean(raw.title);if(!title)return null
- const expiry=clean(raw.expiry);const invalidExpiry=expiry!==''&&!isValidDate(expiry)
+ const rawExpiry=clean(raw.expiry)
+ const converted=opts.preserveExpiry?rawExpiry:normalizeExpiryInput(rawExpiry)
+ const invalidExpiry=rawExpiry!==''&&!isValidDate(converted)
  const doc:Doc={id:clean(raw.id)||fallbackId||'doc-'+Math.random().toString(36).slice(2,10),
-  title,type:TYPES.includes(clean(raw.type))?clean(raw.type):(clean(raw.type)||'AI Policy'),
+  title,type:canonicalType(clean(raw.type)),
   system:clean(raw.system),owner:clean(raw.owner),approver:clean(raw.approver),
-  status:clean(raw.status).toLowerCase()==='approved'?'approved':'draft',
+  status:APPROVED_WORDS.has(normKey(clean(raw.status)))?'approved':'draft',
   framework:canonicalFramework(clean(raw.framework)),control:canonicalControl(canonicalFramework(clean(raw.framework)),clean(raw.control)),
-  evidence:clean(raw.evidence),expiry:invalidExpiry?'':expiry}
+  evidence:clean(raw.evidence),expiry:invalidExpiry&&!opts.preserveExpiry?'':converted}
  let downgraded=false
- if(doc.status==='approved'&&!canApprove(doc,now)){doc.status='draft';downgraded=true}
+ // Imports/restores: approved-but-incomplete is downgraded, never trusted.
+ // Loading your own saved register (preserveStatus) must NOT rewrite
+ // history: an approved doc that expired while the app was closed stays
+ // "approved & expired" so the gap list tells the truth.
+ if(!opts.preserveStatus&&doc.status==='approved'&&!canApprove(doc,now)){doc.status='draft';downgraded=true}
  return{doc,invalidExpiry,downgraded}}
 export function importCsv(text:string,existing:Doc[]=[],now=new Date()):ImportReport{
  const rows=parseCsvRows(text);const rep:ImportReport={docs:[],duplicates:0,invalidExpiry:0,downgraded:0,skipped:0}
  if(rows.length<2)return rep
- const h=rows[0].map(s=>s.trim().toLowerCase());const ix=(...n:string[])=>h.findIndex(x=>n.includes(x))
- const col={title:ix('title','document','name'),type:ix('type'),system:ix('system','ai system','model'),
-  owner:ix('owner'),approver:ix('approver'),status:ix('status'),framework:ix('framework'),
-  control:ix('control','clause'),evidence:ix('evidence','link','url'),expiry:ix('expiry','expires','review date','review')}
+ const h=rows[0].map(s=>s.trim().toLowerCase().replace(/[^a-z0-9]+/g,''))
+ const ix=(...n:string[])=>h.findIndex(x=>n.includes(x))
+ const col={title:ix('title','document','name','documenttitle','documentname','policyname'),
+  type:ix('type','documenttype','doctype','category'),
+  system:ix('system','aisystem','model','systemname','aisystemname','application'),
+  owner:ix('owner','ownername','documentowner','responsible'),
+  approver:ix('approver','approvername','approvedby','signedoffby'),
+  status:ix('status','approvalstatus','state'),framework:ix('framework','frameworkname','standard'),
+  control:ix('control','clause','controlclause','requirement','article'),
+  evidence:ix('evidence','link','url','evidenceurl','evidencelink','documentlink','documenturl'),
+  expiry:ix('expiry','expires','reviewdate','review','expirydate','expireson','validuntil','nextreview','reviewby')}
  if(col.title<0){rep.skipped=rows.length-1;return rep}
  const seen=new Set(existing.map(docKey))
  rows.slice(1).forEach((c,i)=>{
@@ -241,11 +306,11 @@ export function importCsv(text:string,existing:Doc[]=[],now=new Date()):ImportRe
  return rep}
 export const parseCsv=(text:string,now=new Date()):Doc[]=>importCsv(text,[],now).docs
 /** Sanitize a JSON backup the same way as CSV: dedupe + approval gate + date check. */
-export function normalizeDocs(raw:unknown,now=new Date()):ImportReport{
+export function normalizeDocs(raw:unknown,now=new Date(),opts:NormalizeOpts={}):ImportReport{
  const rep:ImportReport={docs:[],duplicates:0,invalidExpiry:0,downgraded:0,skipped:0}
  if(!Array.isArray(raw))return rep
  const seen=new Set<string>()
- raw.forEach((r,i)=>{const n=normalizeDoc((r??{})as Partial<Doc>,now,`import-${Date.now()}-${i}`)
+ raw.forEach((r,i)=>{const n=normalizeDoc((r??{})as Partial<Doc>,now,`import-${Date.now()}-${i}`,opts)
   if(!n){rep.skipped++;return}
   if(n.invalidExpiry)rep.invalidExpiry++
   const key=docKey(n.doc);if(seen.has(key)){rep.duplicates++;return}

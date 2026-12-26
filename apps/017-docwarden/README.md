@@ -27,10 +27,13 @@ allow install from browser. Free-only direct downloads, no store listing.
   drafts, expired and incomplete approvals don't count). Coverage %
   headline.
 - Approval gate: a document cannot be approved without a title, AI system,
-  named owner and approver, a valid http(s) evidence link and a valid,
-  in-date expiry (enforced in app and API, HTTP 409). The gate also applies
-  to imports: approved-but-incomplete CSV/JSON rows are downgraded to draft
-  and reported, never silently trusted.
+  named owner and approver (approver ≠ owner — no self-approval), a valid
+  http(s) evidence link and a valid, in-date expiry (enforced in app and
+  API, HTTP 409 with the blockers named). The gate also applies to imports
+  and API creates: approved-but-incomplete rows are downgraded to draft and
+  reported, never silently trusted. Loading your own saved register does
+  **not** rewrite history — an approved document that expired while the app
+  was closed stays "approved & expired" on the gap list.
 - Framework mapping checklist with audited labels: EU AI Act
   (Regulation (EU) 2024/1689) Arts. 6, 9–15 high-risk requirements, 26, 27,
   50, 72/73; GDPR Arts. 5, 6, 25, 30, 32, 35 (DPIA — a GDPR duty, not an
@@ -48,9 +51,15 @@ allow install from browser. Free-only direct downloads, no store listing.
   domains (example.com, *.invalid…) and localhost. Links are checked for
   form, **not fetched** — a recorded link does not prove the document
   behind it exists or is current.
-- Expiry logic: strict real calendar dates only (2026-02-31, 31/12/2026
-  rejected), missing/invalid dates are gaps rather than "far future",
-  expires-today counts as in date, leap years/month lengths exact.
+- Expiry logic: strict real calendar dates only (2026-02-31 rejected),
+  missing/invalid dates are gaps rather than "far future", expires-today
+  counts as in date, leap years/month lengths exact, and a review date
+  >5 years out is flagged as a likely typo. Imports convert unambiguous
+  variants (31/12/2027, 12/31/2027, 2027/06/30, 30-Jun-2027) to ISO;
+  ambiguous dates (05/06/2027) are cleared and reported, never guessed.
+  AI-system names group case/space-insensitively for coverage, and type
+  aliases ("model card", "DPIA", "ROPA"…) canonicalize so required-doc
+  coverage counts them.
 - Onboarding: a 3-step getting-started panel on first run (register →
   approve with proof → work the gap list) with Explore SAMPLE / Start blank
   / Clear SAMPLE data. Start blank is also in Data, behind a confirm step;
@@ -64,11 +73,14 @@ allow install from browser. Free-only direct downloads, no store listing.
 - Search + filters (AI system, status incl. expired/expiring/invalid-date,
   type), sort by expiry/title/system, result counts, labelled controls and
   live-region status messages for screen readers.
-- CSV import with proper quoted-field parsing (commas, `""` escapes,
-  multiline cells, BOM/CRLF), deduplication within the file and against the
-  register, invalid expiry dates cleared and counted in an import report;
-  formula-guarded, quoted CSV export; JSON backup/restore with the same
-  dedupe/gate checks; printable report.
+- CSV import with proper quoted-field parsing (`""` escapes, multiline
+  cells, BOM/CRLF) and comma/semicolon/tab delimiter auto-detection
+  (EU-Excel semicolons work), spreadsheet header variants ("Document
+  Title", "AI System", "Expiry Date", "Approved By"…), deduplication
+  within the file and against the register, invalid/ambiguous expiry
+  dates cleared and counted in an import report; formula-guarded, quoted
+  CSV export; JSON backup/restore with the same dedupe/gate checks and a
+  confirm step before it replaces the register; printable report.
 
 ## Honest limits
 
@@ -85,8 +97,12 @@ Vitest `src/lib.test.ts`) · Capacitor 7 Android · Tauri 2 / Rust Windows
 NSIS/MSI for Releases · local-first on-device storage, JSON backup
 PC ↔ phone.
 
-Companion server (`server/`): Python FastAPI (`/documents`,
-`/documents/{id}/approve` gate, `/gaps` coverage, `/frameworks`,
-`/health`), PostgreSQL `schema.sql` + SQLite fallback, Dockerfile +
-docker-compose (api + postgres). Run: `cd server && docker compose up --build`,
-docs at http://localhost:8000/docs.
+Companion server (`server/`): Python FastAPI at parity with the app —
+same approval gate (incl. no self-approval), gap/coverage engine,
+audited framework labels and date rules (`/documents`,
+`/documents/{id}/approve` 409 gate, `/gaps`, `/frameworks`,
+`/frameworks/notes`, `/health`; duplicate title/type/system → 409,
+ambiguous expiry → 422). PostgreSQL `schema.sql` + SQLite fallback,
+Dockerfile + docker-compose (api + postgres). Run:
+`cd server && docker compose up --build`, docs at http://localhost:8000/docs.
+Tests: Vitest (`npm test`, 32) + pytest (`server/`, 7, relative dates).
