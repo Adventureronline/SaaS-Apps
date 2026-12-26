@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from . import db
@@ -22,31 +22,32 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="IntegrationPulse API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="IntegrationPulse API", version="0.3.0", lifespan=lifespan)
+MAX_INTEGRATIONS = 100
 
 
 class IntegrationIn(BaseModel):
-    name: str
-    provider: str = ""
-    url: str
+    name: str = Field(min_length=1, max_length=120)
+    provider: str = Field(default="", max_length=120)
+    url: str = Field(min_length=1, max_length=2048)
     method: str = Field(default="GET", pattern="^(GET|HEAD)$")
-    expected: int = 200
-    keyword: str = ""
+    expected: int = Field(default=200, ge=100, le=599)
+    keyword: str = Field(default="", max_length=200)
     timeout_ms: int = Field(default=8000, ge=1000, le=20000)
-    interval_min: int = Field(default=5, ge=1)
-    owner: str = ""
+    interval_min: int = Field(default=5, ge=1, le=1440)
+    owner: str = Field(default="", max_length=120)
     criticality: str = Field(default="normal", pattern="^(critical|high|normal)$")
-    slow_ms: int = 2000
+    slow_ms: int = Field(default=2000, ge=0, le=60_000)
     allow_local: bool = False
 
 
 class AdHocCheck(BaseModel):
-    url: str
+    url: str = Field(min_length=1, max_length=2048)
     method: str = Field(default="GET", pattern="^(GET|HEAD)$")
-    expected: int = 200
-    keyword: str = ""
+    expected: int = Field(default=200, ge=100, le=599)
+    keyword: str = Field(default="", max_length=200)
     timeout_ms: int = Field(default=8000, ge=1000, le=20000)
-    slow_ms: int = 2000
+    slow_ms: int = Field(default=2000, ge=0, le=60_000)
     allow_local: bool = False
 
 
@@ -65,6 +66,8 @@ def health():
 @app.post("/integrations", status_code=201)
 def create_integration(payload: IntegrationIn):
     _validate_or_422(payload.url, payload.allow_local)
+    if len(db.list_integrations()) >= MAX_INTEGRATIONS:
+        raise HTTPException(status_code=409, detail=f"max {MAX_INTEGRATIONS} integrations")
     return db.create_integration(payload.model_dump())
 
 
@@ -131,14 +134,14 @@ def queue_status():
 
 
 @app.get("/integrations/{integration_id}/history")
-def history(integration_id: str, limit: int = 200):
+def history(integration_id: str, limit: int = Query(default=200, ge=1, le=200)):
     if db.get_integration(integration_id) is None:
         raise HTTPException(status_code=404, detail="integration not found")
     return db.history(integration_id, limit)
 
 
 @app.get("/integrations/{integration_id}/uptime")
-def uptime(integration_id: str, hours: float = 24):
+def uptime(integration_id: str, hours: float = Query(default=24, gt=0, le=720)):
     if db.get_integration(integration_id) is None:
         raise HTTPException(status_code=404, detail="integration not found")
     return db.uptime(integration_id, hours)

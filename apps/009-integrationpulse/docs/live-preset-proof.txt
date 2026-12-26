@@ -1,8 +1,21 @@
-https://www.githubstatus.com/api/v2/status.json 200 852ms ACAO= * {"page":{"id":"kctbh9vrtdwd","name":"GitHub","url":"https://www.githubstatus.com","time_zo
-https://www.cloudflarestatus.com/api/v2/status.json 200 439ms ACAO= * {"page":{"id":"yh6f0r4529hb","name":"Cloudflare Status","url":"https://www.cloudflarestatu
-https://discordstatus.com/api/v2/status.json 200 478ms ACAO= * {"page":{"id":"srhpyqt94yxb","name":"Discord","url":"https://discordstatus.com","time_zone
-https://status.openai.com/api/v2/status.json 200 727ms ACAO= * {"page":{"id":"01JMDK9XYNY6RXSED6SDWW50WY","name":"OpenAI","url":"https://status.openai.co
-https://www.vercel-status.com/api/v2/status.json 200 641ms ACAO= * {"page":{"id":"lvglq8h0mdyh","name":"Vercel","url":"https://www.vercel-status.com","time_z
-https://jsonplaceholder.typicode.com/posts/1 200 717ms ACAO= https://example.com {   "userId": 1,   "id": 1,   "title": "sunt aut facere repellat provident occaecati excep
-https://httpbin.org/status/200 200 524ms ACAO= https://example.com 
-Fri Dec 25 15:54:42 UTC 2026
+== presets live (node fetch, app classify rules) ==
+https://www.githubstatus.com/api/v2/status.json 200 1375ms ACAO= * {"page":{"id":"kctbh9vrtdwd","name":"GitHub","url":"https://www.githubstatus.com","time_zo
+https://www.cloudflarestatus.com/api/v2/status.json 200 923ms ACAO= * {"page":{"id":"yh6f0r4529hb","name":"Cloudflare Status","url":"https://www.cloudflarestatu
+https://discordstatus.com/api/v2/status.json 200 719ms ACAO= * {"page":{"id":"srhpyqt94yxb","name":"Discord","url":"https://discordstatus.com","time_zone
+https://status.openai.com/api/v2/status.json 200 973ms ACAO= * {"page":{"id":"01JMDK9XYNY6RXSED6SDWW50WY","name":"OpenAI","url":"https://status.openai.co
+https://www.vercel-status.com/api/v2/status.json 200 706ms ACAO= * {"page":{"id":"lvglq8h0mdyh","name":"Vercel","url":"https://www.vercel-status.com","time_z
+https://jsonplaceholder.typicode.com/posts/1 200 1014ms ACAO= https://example.com {   "userId": 1,   "id": 1,   "title": "sunt aut facere repellat provident occaecati excep
+https://httpbin.org/status/200 200 573ms ACAO= https://example.com 
+Sat Dec 26 15:36:56 UTC 2026
+
+== real endpoints classified live 2026-12-26 ==
+Google generate_204 expect204 -> HTTP 204 805ms UP (no CORS: browser shows reachable-unverified)
+example.com HEAD -> HTTP 200 1018ms UP (no CORS)
+httpbin/status/503 -> HTTP 503 164ms DOWN
+httpbin/status/429 -> HTTP 429 403ms DEGRADED throttled
+httpbin/delay/3 -> HTTP 200 3089ms DEGRADED slow
+keyword miss -> HTTP 200 611ms DEGRADED keyword missing
+api.github.com/zen -> HTTP 200 791ms UP CORS:*
+
+== server checker live (CHECK_USE_PROXY=1, sandbox proxy inflates latency) ==
+GitHub 200 2969ms DEGRADED slow / Cloudflare 200 2103ms DEGRADED slow / Discord 200 1804ms UP / OpenAI 200 2680ms DEGRADED slow / Vercel 200 1515ms UP / JSONPlaceholder 200 2692ms DEGRADED slow / httpbin200 200 1989ms UP / httpbin503 DOWN / httpbin429 DEGRADED throttled

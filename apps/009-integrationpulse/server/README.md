@@ -5,7 +5,7 @@ app, running server-side so checks can be queued and recorded even when the
 phone/PC app is closed.
 
 **Stack:** Python 3.12 · FastAPI · SQLite (stdlib `sqlite3`, real schema) ·
-Redis queue + worker · Docker Compose · pytest
+Redis queue + worker · Docker Compose · pytest (33 tests)
 
 ## Run it (Docker, recommended)
 
@@ -61,11 +61,20 @@ curl localhost:8000/incidents
   with per-integration `allow_local: true`, hostname resolved and each IP
   checked (DNS-rebinding defence).
 - No secrets stored; public health/status endpoints only, same as the app.
-- 429 = throttled (degraded), not down. Body read capped at 64 KB for
-  keyword checks. Ambient proxy env ignored unless `CHECK_USE_PROXY=1`.
+- 429 = throttled (degraded, Retry-After surfaced), not down; degraded/429
+  checks never reset incident streaks, and 429 minutes are excluded from
+  uptime. Body streamed with a true 64 KB cap; the whole check (redirects
+  + body) is bounded by the monitor timeout.
+- Ambient proxy env ignored unless `CHECK_USE_PROXY=1` (then the proxy is
+  passed explicitly; `CHECK_PROXY` overrides). `SSL_CERT_FILE` corporate
+  CA bundles are respected.
+- Residual SSRF risk: DNS is validated, then httpx re-resolves — a
+  near-zero-TTL rebinding swap between the two lookups is not pinned out
+  (pinning would break TLS SNI/cert verification).
 
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q   # 15 tests: CRUD, SSRF, classify, incidents, queue
+.venv/bin/python -m pytest -q   # 33 tests: CRUD, SSRF forms, classify,
+                                # incident streaks, uptime, queue, API bounds
 ```

@@ -123,6 +123,8 @@ def delete_integration(integration_id: str, path: str | None = None) -> bool:
 
 
 def record_check(integration_id: str, check: dict, path: str | None = None) -> dict:
+    if check.get("state") not in ("up", "degraded", "down", "unknown"):
+        raise ValueError(f"invalid check state: {check.get('state')!r}")
     row = {
         "id": uuid.uuid4().hex[:12],
         "integration_id": integration_id,
@@ -148,6 +150,7 @@ def record_check(integration_id: str, check: dict, path: str | None = None) -> d
 
 
 def history(integration_id: str, limit: int = 200, path: str | None = None) -> list[dict]:
+    limit = min(max(limit, 1), 1000)  # LIMIT -1 would mean "all rows"
     with connect(path) as conn:
         rows = conn.execute(
             "SELECT * FROM checks WHERE integration_id=? ORDER BY at DESC LIMIT ?",
@@ -157,33 +160,36 @@ def history(integration_id: str, limit: int = 200, path: str | None = None) -> l
 
 
 def _apply_incident_rules(integration_id: str, path: str | None = None) -> None:
-    """3 consecutive down = DOWN, incident opens. 2 consecutive up closes it."""
+    """3 consecutive down = DOWN, incident opens at the first fail.
+    2 consecutive up closes it at the confirming success.
+    Degraded/unknown/429 checks are neutral: they neither advance nor reset
+    a streak (mirrors the app's displayState)."""
     checks = history(integration_id, 200, path)
-    if not checks:
+    meaningful = [c for c in checks if c["state"] in ("up", "down")]
+    if not meaningful:
         return
     with connect(path) as conn:
         open_inc = conn.execute(
             "SELECT * FROM incidents WHERE integration_id=? AND closed_at IS NULL",
             (integration_id,),
         ).fetchone()
-        last = checks[-1]
+        last = meaningful[-1]
         run = 0
-        for c in reversed(checks):
+        for c in reversed(meaningful):
             if c["state"] == last["state"]:
                 run += 1
             else:
                 break
         if last["state"] == "down" and run >= 3 and open_inc is None:
-            first_fail = checks[-run]
+            first_fail = meaningful[-run]
             conn.execute(
                 "INSERT INTO incidents (id,integration_id,opened_at,closed_at,reason) VALUES (?,?,?,NULL,?)",
                 (uuid.uuid4().hex[:12], integration_id, first_fail["at"],
                  first_fail["error"] or "down"),
             )
         elif last["state"] == "up" and run >= 2 and open_inc is not None:
-            first_up = checks[-run]
             conn.execute("UPDATE incidents SET closed_at=? WHERE id=?",
-                         (first_up["at"], open_inc["id"]))
+                         (last["at"], open_inc["id"]))
 
 
 def list_incidents(integration_id: str | None = None, path: str | None = None) -> list[dict]:
@@ -201,12 +207,13 @@ def uptime(integration_id: str, hours: float = 24, path: str | None = None) -> d
     """Time-weighted uptime with coverage, mirroring the app's weightedUptime."""
     now = int(time.time() * 1000)
     since = now - int(hours * 3600 * 1000)
-    checks = [c for c in history(integration_id, 1000, path)
-              if c["at"] >= since and c["state"] != "unknown"]
+    checks = [c for c in history(integration_id, 1000, path) if c["at"] >= since]
     item = get_integration(integration_id, path)
     interval_ms = (item["interval_min"] if item else 5) * 60_000
     up = total = 0
     for i, c in enumerate(checks):
+        if c["state"] == "unknown" or c["status"] == 429:
+            continue  # excluded, and its minutes credit nobody
         nxt = checks[i + 1]["at"] if i + 1 < len(checks) else now
         end = min(now, nxt, c["at"] + 2 * interval_ms)
         dur = max(0, end - c["at"])
@@ -217,6 +224,6 @@ def uptime(integration_id: str, hours: float = 24, path: str | None = None) -> d
         "integration_id": integration_id,
         "hours": hours,
         "uptime_pct": round(1000 * up / total) / 10 if total else None,
-        "coverage_pct": round(100 * total / max(1, now - since)),
-        "checks": len(checks),
+        "coverage_pct": min(100, round(100 * total / max(1, now - since))),
+        "checks": sum(1 for c in checks if c["state"] != "unknown" and c["status"] != 429),
     }

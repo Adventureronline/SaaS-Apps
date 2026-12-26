@@ -14,3 +14,16 @@ nav{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}button,.btn{background:
 .form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:12px 0}input,select{background:#041a15;color:#d7ffe9;border:1px solid #1d5c48;border-radius:8px;padding:10px;font:inherit}.chk{display:flex;gap:8px;align-items:center}
 footer{text-align:center;color:#5f9a80;padding:20px}@media(max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}nav{margin:0}.readouts{grid-template-columns:repeat(3,1fr)}}
 @media print{body{background:#fff;color:#000}nav,button{display:none}.card,.hero{background:#fff;border-color:#999}}
+/* polish pass */
+button:hover:not(:disabled),.btn:hover{border-color:#39ff9a}button:focus-visible,.btn:focus-within,input:focus-visible,select:focus-visible{outline:2px solid #39ff9a;outline-offset:2px}
+.grid{grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr))}
+h1{word-break:normal;overflow-wrap:anywhere}
+.steps{line-height:1.7;padding-left:22px}.steps b{color:#39ff9a}
+.chips button{text-transform:none}.chips .on{background:#39ff9a;color:#032117;font-weight:700}
+.tag.stale{color:#ff8b96;border-color:#ff8b96}
+.spark circle.down{fill:#ff4d5e}.spark circle.degraded{fill:#ffb02e}
+.form label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:#8fd8b8}.form label.chk{flex-direction:row;align-items:center;font-size:inherit;color:inherit}
+.preset{flex-wrap:wrap}.preset>div{min-width:min(420px,100%)}
+.card.mon{transition:border-color .2s,transform .2s}.card.mon:hover{border-color:#1d7a5c}
+@media(max-width:640px){.app{padding:12px}.hero,.card{padding:14px}.stats b{font-size:32px}header{gap:8px}.logo{font-size:30px;padding:2px 10px}nav button{padding:8px 10px}}
+@media(prefers-reduced-motion:reduce){.card.mon{transition:none}}

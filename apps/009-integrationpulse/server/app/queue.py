@@ -11,10 +11,16 @@ import os
 QUEUE_KEY = "integrationpulse:checks"
 
 
+_fake_client = None
+
+
 def get_client():
+    global _fake_client
     if os.environ.get("QUEUE_BACKEND") == "fake":
-        import fakeredis
-        return fakeredis.FakeRedis(decode_responses=True)
+        if _fake_client is None:  # one shared fake, or depth/enqueue disagree
+            import fakeredis
+            _fake_client = fakeredis.FakeRedis(decode_responses=True)
+        return _fake_client
     import redis
     return redis.Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:6379/0"),
                                 decode_responses=True)
@@ -33,5 +39,9 @@ async def process_one(client, run_and_record, timeout: int = 5) -> dict | None:
     item = client.blpop(QUEUE_KEY, timeout=timeout)
     if item is None:
         return None
-    job = json.loads(item[1])
-    return await run_and_record(job["integration_id"])
+    try:
+        job = json.loads(item[1])
+        integration_id = job["integration_id"]
+    except (ValueError, KeyError, TypeError):
+        return None  # malformed job: drop it, never kill the worker
+    return await run_and_record(integration_id)
