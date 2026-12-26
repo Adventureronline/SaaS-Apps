@@ -1,11 +1,11 @@
-# KitLedger — IT Asset Management
+# KitVault — IT Asset Management
 
 App #006 of the SaaS 200 campaign (O32 IT Asset Management Platform).
 Downloadable Windows + Android app, local-first, no login.
 
 **Simple version:** a company owns 200 laptops, phones and monitors — who has
 what, whose warranty is expiring, what is lost or due for refresh? When an
-employee leaves, KitLedger prints exactly what must come back.
+employee leaves, KitVault prints exactly what must come back.
 
 ## ⬇ Download
 
@@ -14,6 +14,11 @@ employee leaves, KitLedger prints exactly what must come back.
 - Release: https://github.com/Adventureronline/SaaS-Apps/releases/tag/kitledger-v0.1.0
 
 Unsigned installers (free-only): SmartScreen / unknown-apps warnings expected.
+
+> Renamed KitLedger → KitVault. The download links above are still the
+> previous `kitledger-v0.1.0` release until the next KitVault release is cut;
+> your on-device data and already-printed `KITLEDGER:` QR labels keep working
+> (storage migrates automatically, legacy labels are still accepted in search).
 
 ## Features
 
@@ -29,17 +34,29 @@ Unsigned installers (free-only): SmartScreen / unknown-apps warnings expected.
   5% salvage floor — estimate, not accounting/tax advice), refresh-review
   list with reasons, fleet book value. Unknown cost/warranty stays unknown.
 - CSV spreadsheet import with preview: tag/serial conflict blocking,
-  placeholder serials ("To be filled by O.E.M.") never auto-match, in-file
-  duplicates kept-first, Excel-mangled serial warnings, blank = unchanged,
+  placeholder serials ("To be filled by O.E.M.") never auto-match or overwrite
+  a real serial, in-file duplicates kept-first, Excel-mangled serial
+  warnings, blank = unchanged (a partial sheet only changes the columns it
+  has), unknown type/status and non-ISO dates warned and ignored,
   idempotent re-import.
-- Printable QR asset labels (QR encodes only the tag, no personal data).
-- Live MAC vendor lookup: Wireshark manuf registry (IEEE OUI, 59k prefixes,
-  CORS-enabled, no key) matched locally; randomized phone MACs detected.
+- Printable QR asset labels (`KITVAULT:<tag>`, tag only, no personal data;
+  legacy `KITLEDGER:` labels still accepted when pasted into search).
+- Live MAC vendor lookup: Wireshark manuf registry (IEEE OUI, 59,220
+  prefixes incl. 18,682 masked /28+/36 sub-blocks, CORS-enabled, no key,
+  updated daily, browser-cached 4h) matched locally. Randomized,
+  multicast, broadcast and all-zero addresses are classified and explained
+  instead of being looked up; privately-registered prefixes say so.
+  Audited live 2026-12-26 against Apple/Dell/Cisco/VMware/Raspberry Pi/
+  Microsoft/Samsung/Intel/HP/Lenovo(ODM)/Ubiquiti/Google/Amazon and masked
+  sub-block addresses — all resolved correctly (see proof file).
   Proof: `docs/live-mac-proof.txt` (`node scripts/mac-proof.mjs`).
   Note: api.macvendors.com / api.maclookup.app send no CORS header, so
   browsers block them in-app — verified 2026-12-24, hence the registry path.
-- CSV export (formula-injection neutralized), JSON backup/restore,
-  printable register, warranty/return alerts, opt-in labelled samples.
+- CSV export (formula-injection neutralized), JSON backup/restore (malformed
+  rows skipped, never crash the register), printable register,
+  warranty/return alerts, opt-in labelled samples whose dates are computed
+  relative to today (overdue return, expiring warranty, refresh review —
+  always a live-looking mix, never stale fixed dates).
 
 ## Honest limits
 

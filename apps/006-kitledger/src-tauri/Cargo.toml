@@ -1,10 +1,10 @@
 [package]
-name = "kitledger"
+name = "kitvault"
 version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "kitledger_lib"
+name = "kitvault_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
