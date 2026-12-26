@@ -23,6 +23,7 @@ Installers are **not** inside the code folders — they are on each app's
 | **008 PatchLedger** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/patchledger-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/patchledger-v0.1.0/PatchLedger_0.1.0_x64-setup.exe) |
 | **009 IntegrationPulse** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/integrationpulse-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/integrationpulse-v0.1.0/IntegrationPulse_0.1.0_x64-setup.exe) |
 | **010 DeadLetterDesk** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/deadletterdesk-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/deadletterdesk-v0.1.0/DeadLetterDesk_0.1.0_x64-setup.exe) |
+| **011 SurfaceLedger** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/SurfaceLedger_0.1.0_x64-setup.exe) |
 
 All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 Installers are unsigned (free-only), so Windows SmartScreen / Android
@@ -44,7 +45,7 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 009 | O105 | [IntegrationPulse](apps/009-integrationpulse/) — API Integration Health Monitor | A | Released v0.1.0, checked on PC + mobile |
 | 010 | N153 | [DeadLetterDesk](apps/010-deadletterdesk/) — Webhook Failure Monitor | A | Released v0.1.0, checked on PC + mobile |
 
-| 011 | O33 | [SurfaceLedger](apps/011-surfaceledger/) — External Attack Surface Monitor | A | Built, installers pending release |
+| 011 | O33 | [SurfaceLedger](apps/011-surfaceledger/) — External Attack Surface Monitor | A | Released v0.1.0, awaiting batch check |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
