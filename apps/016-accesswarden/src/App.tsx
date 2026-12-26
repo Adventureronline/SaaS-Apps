@@ -77,7 +77,7 @@ export default function App() {
     try {
       const incoming = parseCsv(await file.text(), app.trim() || 'Imported')
       if (!incoming.length) {
-        setMsg('No grants found in that CSV — check it has an email column and at least one data row.')
+        setMsg('No grants found in that CSV — check it has an email/login column (email, Email Address, login, user…) and at least one data row.')
         return
       }
       const { grants: merged, added, updated } = mergeGrants(grants, incoming)
@@ -116,6 +116,7 @@ export default function App() {
     setMsg('SAMPLE data cleared. Import your own users CSV to start a real audit.')
   }
   const startBlank = () => {
+    if (grants.length && !window.confirm(`Delete all ${grants.length} grants and review decisions on this device? Export a JSON backup first if unsure.`)) return
     setGrants([])
     setMsg('Started blank. Follow the 3 import steps below.')
     setTab('People')
@@ -143,6 +144,8 @@ export default function App() {
         {g.sample && <span className="badge sample">SAMPLE</span>}
         {g.admin && <span className="badge admin">ADMIN</span>}
         {g.employment === 'leaver' && <span className="badge danger">LEAVER</span>}
+        {g.employment === 'deactivated' && <span className="badge">DEACTIVATED</span>}
+        {g.employment === 'invited' && <span className="badge ext">INVITED</span>}
         {g.external && <span className="badge ext">EXTERNAL</span>}
         <span className="grant-sub">
           {g.email} · {g.app} · {g.role} · MFA {g.mfa ? '✓ on' : '✗ off'} · last login {lastSeen(g)}
@@ -220,7 +223,7 @@ export default function App() {
           {grants.length === 0 && onboarding}
           <section className="card">
             <h2>Import users CSV (per app)</h2>
-            <p className="muted">Real exports work as-is: Slack member list (status = role, has-2fa), Google Workspace download (Email Address, Last sign-in, 2-Step Verification), GitHub org membership report (login, role, 2fa_enabled), AWS IAM credential report (user, mfa_active, password_last_used) — plus generic email/name/role/mfa/last_login/status. Quoted commas handled; duplicates merge and keep review decisions; exports without a last-login column report dormancy as unknown, not “never”.</p>
+            <p className="muted">Real exports work as-is: Slack member list (status = role, has-2fa), Google Workspace download (Email Address, Last sign-in, 2-Step Verification), GitHub org membership report (login, role, 2fa_enabled), Microsoft 365 (User principal name, Account enabled, MFA status), Okta (email, status), AWS IAM credential report (user, mfa_active, password_last_used) — plus generic email/name/role/mfa/last_login/status. Quoted commas handled; duplicates merge and keep review decisions; exports without a last-login column report dormancy as unknown, not “never”.</p>
             <div className="row">
               <label htmlFor="import-app">App name</label>
               <input id="import-app" value={app} onChange={(e) => setApp(e.target.value)} list="known-apps" />
@@ -247,7 +250,7 @@ export default function App() {
               <input id="f-name" placeholder="name (optional)" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
               <label className="sr" htmlFor="f-role">Role</label>
               <input id="f-role" placeholder="role (admin/member)" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} />
-              <label htmlFor="f-last">Last login</label>
+              <label htmlFor="f-last">Last login (blank = unknown)</label>
               <input id="f-last" type="date" value={form.lastLogin} onChange={(e) => setForm({ ...form, lastLogin: e.target.value })} />
               <label><input type="checkbox" checked={form.mfa} onChange={(e) => setForm({ ...form, mfa: e.target.checked })} /> MFA</label>
               <label><input type="checkbox" checked={form.external} onChange={(e) => setForm({ ...form, external: e.target.checked })} /> External</label>
@@ -273,7 +276,7 @@ export default function App() {
 
           {apps.filter((a) => visibleGrants.some((g) => g.app === a)).map((a) => (
             <section key={a} aria-label={`${a} grants`}>
-              <h2>{a} — {grants.filter((g) => g.app === a).length} people, {grants.filter((g) => g.app === a && g.admin).length} admins</h2>
+              <h2>{a} — {visibleGrants.filter((g) => g.app === a).length} of {grants.filter((g) => g.app === a).length} people, {grants.filter((g) => g.app === a && g.admin).length} admins</h2>
               {visibleGrants.filter((g) => g.app === a).map((g) =>
                 grantRow(g, (
                   <button aria-label={`Remove ${g.email} from ${g.app}`} onClick={() => setGrants((prev) => prev.filter((x) => x.id !== g.id))}>Remove</button>
@@ -323,7 +326,7 @@ export default function App() {
             <button onClick={() => dl('accesswarden-backup.json', JSON.stringify(grants, null, 2))}>JSON backup</button>
             <button onClick={() => dl('access-review.csv', reviewCsv(grants))}>Review CSV</button>
             <button onClick={() => window.print()}>Print audit report</button>
-            <button onClick={() => { setGrants(sampleGrants()); setMsg('SAMPLE data restored (dates relative to today).') }}>Restore SAMPLE data</button>
+            <button onClick={() => { if (grants.some((g) => !g.sample) && !window.confirm('Replace your current grants with SAMPLE data? Export a JSON backup first if unsure.')) return; setGrants(sampleGrants()); setMsg('SAMPLE data restored (dates relative to today).') }}>Restore SAMPLE data</button>
             {hasSample && <button onClick={clearSample}>Clear SAMPLE data</button>}
             <button className="danger" onClick={startBlank}>Start blank (delete all grants)</button>
           </div>
@@ -340,6 +343,7 @@ export default function App() {
                 try {
                   const restored = sanitizeGrants(JSON.parse(await file.text()))
                   if (!restored) { setMsg('That file is not an AccessWarden backup (expected a JSON list of grants).'); return }
+                  if (grants.length && !window.confirm(`Replace current ${grants.length} grants with ${restored.length} from backup?`)) return
                   setGrants(restored)
                   setMsg(`Restored ${restored.length} grants from backup.`)
                 } catch {

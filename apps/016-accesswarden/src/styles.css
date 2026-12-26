@@ -64,7 +64,8 @@ footer{color:#818cf8;margin:28px 0;font-size:14px}
 @media(max-width:640px){
   .wrap{padding:16px 14px 4px}
   nav{margin-left:0}
-  .big b{font-size:34px}
+  .grid{grid-template-columns:1fr 1fr}
+  .big b{font-size:30px}
   .grant-actions{margin-left:0}
   .samplebar button{width:100%}
 }

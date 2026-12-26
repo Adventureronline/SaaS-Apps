@@ -4,7 +4,8 @@
 
 Import the users CSV from each app's admin console (Slack, GitHub, Google Workspace…).
 AccessWarden flags, in fix order: leavers who still have access, admins without MFA,
-dormant 90d+ accounts, external users, admin sprawl (>3 admins per app), and no-MFA users.
+dormant 90d+ accounts, external users, admin sprawl (>3 active admins per app), and no-MFA users.
+Deactivated/suspended accounts and pending invites are reported once, at low severity.
 Then run an access review: approve/revoke every grant and export the checklist CSV.
 
 Example: Rahul left months ago but is still in Slack; an agency dev is GitHub
@@ -24,11 +25,14 @@ in each SaaS admin console — AccessWarden produces the evidence and the decisi
    (`email_address,account_type,last_active_date`, one row per day), Google
    Workspace download (`First Name,Last Name,Email Address,Status,Last sign-in,
    2-Step Verification enrollment`, incl. Suspended / "Never signed in"), GitHub
-   org membership report (`login,name,role,2fa_enabled` — login identity, no
-   email needed), AWS IAM credential report (`user,password_last_used,mfa_active`,
-   `no_information` = never), plus generic `email,name,role,mfa,last_login,status`.
-   Quoted commas, CRLF, BOM and semicolon delimiters are handled; invalid dates are
-   normalised. Exports with no last-login column (Slack member list, GitHub) report
+   org membership report (`login,name,role,2fa_enabled,outside_collaborator` — login
+   identity, no email needed), Microsoft 365 / Entra (`User principal name,Display
+   name,Account enabled,MFA status`), Okta (`login,email,firstName,lastName,status` —
+   DEPROVISIONED/SUSPENDED/STAGED), AWS IAM credential report
+   (`user,password_last_used,mfa_active`, `no_information` = never), plus generic
+   `email,name,role,mfa,last_login,status`. Quoted commas, CRLF, BOM, tab and
+   semicolon delimiters are handled; ISO, DD/MM/YYYY, US MM/DD/YYYY (when unambiguous),
+   month-name and epoch dates are normalised, invalid/future dates are flagged. Exports with no last-login column (Slack member list, GitHub) report
    dormancy as *unknown* instead of false-flagging everyone as never logged in.
    Suspended/deactivated accounts are reported once, at low severity — they cannot
    sign in. Re-importing a fresher export **merges** by app + identity — no
@@ -55,12 +59,16 @@ React 19 + TypeScript + Vite (`src/App.tsx`, pure logic `src/lib.ts`, Vitest) ·
 Capacitor 7 Android (`com.adventurer.accesswarden`) · Tauri 2 / Rust Windows ·
 GitHub Actions APK + NSIS/MSI · local-first on-device storage, JSON backup, no account.
 
-Companion backend in `server/`: Python FastAPI (`/grants`, `/grants/{id}/review`,
-`/findings`, `/health`), PostgreSQL schema (`server/schema.sql`) with SQLite fallback,
-Docker + docker-compose (api + postgres). Findings rules mirror the app exactly.
+Companion backend in `server/`: Python FastAPI (`/grants` upsert by app+identity
+keeping review decisions, `/grants/{id}/review`, `/findings`, `/health`), PostgreSQL
+schema (`server/schema.sql`, incl. name/last_login_known) with SQLite fallback,
+Docker + docker-compose (api + postgres). Findings rules mirror the app exactly
+(deactivated/invited, unknown last-login, future/invalid dates, sprawl).
 
 Run backend: `cd server && docker compose up --build` → http://localhost:8000/docs
 
 ## Develop
-`npm test` (Vitest: sample offsets, CSV quoting/dedupe, date handling, review
-persistence) · `npm run build` · `npm run dev`
+`npm test` (Vitest, 26 tests: sample offsets, real Slack/GitHub/Google/Microsoft
+365/Okta/AWS export fixtures, CSV quoting/dedupe/merge, date edges, formula guard,
+review persistence) · `npm run build` · `npm run dev` ·
+`cd server && python -m pytest tests -q` (4 tests, needs `requirements-dev.txt`)

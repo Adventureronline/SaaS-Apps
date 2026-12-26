@@ -27,18 +27,34 @@ export function parseDate(value: string): Date | null {
   // Export spellings of "never": Google "Never signed in"/"Hasn't signed in",
   // AWS credential report "no_information"/"N/A", Google API epoch 1970-01-01.
   if (!s || /^(never|hasn'?t signed in|no_information|n\/a|none|-)$/i.test(s) || s.startsWith('1970-01-01')) return null
-  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/)
-  const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/)
-  let d: Date
-  if (iso) d = new Date(Date.UTC(+iso[1], +iso[2] - 1, +iso[3]))
-  else if (dmy) d = new Date(Date.UTC(+dmy[3], +dmy[2] - 1, +dmy[1]))
-  else {
-    d = new Date(s)
+  // Unix epoch seconds/milliseconds (some API-derived exports).
+  if (/^\d{10}(\.\d+)?$/.test(s) || /^\d{13}$/.test(s)) {
+    const d = new Date(s.length >= 13 ? +s : +s * 1000)
     return Number.isNaN(d.getTime()) ? null : d
   }
+  const months: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 }
+  // "Dec 24, 2026, 9:15 AM" (Google) and "24 Dec 2026" — parsed as UTC so the
+  // calendar day never shifts with the viewer's timezone.
+  const mdyName = s.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/)
+  const dmyName = s.match(/^(\d{1,2})(?:st|nd|rd|th)?[\s-]+([A-Za-z]{3,9})\.?[\s-]+(\d{4})/)
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  const num = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/)
+  let ymd: [number, number, number] | null = null
+  if (iso) ymd = [+iso[1], +iso[2], +iso[3]]
+  else if (mdyName && months[mdyName[1].slice(0, 3).toLowerCase()]) ymd = [+mdyName[3], months[mdyName[1].slice(0, 3).toLowerCase()], +mdyName[2]]
+  else if (dmyName && months[dmyName[2].slice(0, 3).toLowerCase()]) ymd = [+dmyName[3], months[dmyName[2].slice(0, 3).toLowerCase()], +dmyName[1]]
+  else if (num) {
+    const a = +num[1]; const b = +num[2]
+    // DD/MM/YYYY by default, but 12/24/2026 can only be US MM/DD/YYYY.
+    ymd = a <= 12 && b > 12 ? [+num[3], a, b] : [+num[3], b, a]
+  }
+  if (!ymd) {
+    const d = new Date(s)
+    return Number.isNaN(d.getTime()) ? null : d
+  }
+  const d = new Date(Date.UTC(ymd[0], ymd[1] - 1, ymd[2]))
   // Reject overflow dates like 2026-02-31 that Date silently rolls forward.
-  const want = iso ? [+iso[1], +iso[2], +iso[3]] : [+dmy![3], +dmy![2], +dmy![1]]
-  if (d.getUTCFullYear() !== want[0] || d.getUTCMonth() + 1 !== want[1] || d.getUTCDate() !== want[2]) return null
+  if (d.getUTCFullYear() !== ymd[0] || d.getUTCMonth() + 1 !== ymd[1] || d.getUTCDate() !== ymd[2]) return null
   return d
 }
 
@@ -62,13 +78,18 @@ export function findings(g: Grant[], now = new Date()): Finding[] {
       out.push({ id: x.id + '-leaver', kind: 'Leaver still has access', severity: 'high', detail: `${x.email} left but still in ${x.app} (${x.role}) — revoke today`, grantId: x.id })
     if (x.employment === 'deactivated')
       out.push({ id: x.id + '-deactivated', kind: 'Deactivated/suspended account', severity: 'low', detail: `${x.email} is deactivated/suspended in ${x.app} — cannot sign in; delete or archive to close the record`, grantId: x.id })
-    if (x.employment !== 'deactivated' && x.admin && !x.mfa)
+    if (x.employment === 'invited')
+      out.push({ id: x.id + '-invited', kind: 'Pending invite', severity: 'low', detail: `${x.email} was invited to ${x.app} but has not accepted yet — no access until they do; withdraw stale invites`, grantId: x.id })
+    const inactive = x.employment === 'deactivated' || x.employment === 'invited'
+    if (!inactive && x.admin && !x.mfa)
       out.push({ id: x.id + '-mfa', kind: 'Admin without MFA', severity: 'high', detail: `${x.email} is ${x.app} admin (${x.role}), no MFA`, grantId: x.id })
-    else if (x.employment !== 'deactivated' && !x.mfa)
+    else if (!inactive && !x.mfa)
       out.push({ id: x.id + '-mfa2', kind: 'No MFA', severity: 'medium', detail: `${x.email} in ${x.app} has no MFA`, grantId: x.id })
     if (x.lastLogin && !parseDate(x.lastLogin))
       out.push({ id: x.id + '-baddate', kind: 'Invalid last-login date', severity: 'low', detail: `${x.email} in ${x.app} has an unreadable last-login date (“${x.lastLogin}”) — re-export or fix it`, grantId: x.id })
-    else if (x.employment !== 'deactivated' && x.lastLoginKnown !== false && daysSince(x.lastLogin, now) > 90)
+    else if (!inactive && x.lastLogin && parseDate(x.lastLogin)!.getTime() - now.getTime() > DAY)
+      out.push({ id: x.id + '-future', kind: 'Future last-login date', severity: 'low', detail: `${x.email} in ${x.app} has a last-login date in the future (${x.lastLogin}) — check the export/clock`, grantId: x.id })
+    else if (!inactive && x.lastLoginKnown !== false && daysSince(x.lastLogin, now) > 90)
       out.push({
         id: x.id + '-dormant',
         kind: 'Dormant 90d+',
@@ -78,11 +99,11 @@ export function findings(g: Grant[], now = new Date()): Finding[] {
           : `${x.email} has never logged in to ${x.app}`,
         grantId: x.id,
       })
-    if (x.external)
+    if (!inactive && x.external)
       out.push({ id: x.id + '-ext', kind: 'External user', severity: x.admin ? 'high' : 'low', detail: `${x.email} is external in ${x.app} (${x.role}) — confirm the engagement is still active`, grantId: x.id })
   }
   const byApp: Record<string, number> = {}
-  g.filter((x) => x.admin).forEach((x) => (byApp[x.app] = (byApp[x.app] || 0) + 1))
+  g.filter((x) => x.admin && x.employment !== 'deactivated' && x.employment !== 'invited').forEach((x) => (byApp[x.app] = (byApp[x.app] || 0) + 1))
   for (const [app, n] of Object.entries(byApp))
     if (n > 3) out.push({ id: app + '-sprawl', kind: 'Admin sprawl', severity: 'medium', detail: `${app} has ${n} admins — trim to ≤3`, grantId: '' })
   const rank = { high: 0, medium: 1, low: 2 }
@@ -107,7 +128,7 @@ export function splitCsv(text: string): string[][] {
       if (ch === '"') {
         if (src[i + 1] === '"') { cell += '"'; i++ } else quoted = false
       } else cell += ch
-    } else if (ch === '"' && cell === '') quoted = true
+    } else if (ch === '"' && cell.trim() === '') { cell = ''; quoted = true }
     else if (ch === delim) { row.push(cell); cell = '' }
     else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && src[i + 1] === '\n') i++
@@ -121,9 +142,14 @@ export function splitCsv(text: string): string[][] {
   return rows
 }
 
-const truthy = (v: string) =>
-  /^(yes|true|1|enabled|on|y|enrolled|protected)$/i.test((v || '').trim())
-export const isAdminRole = (role: string) => /admin|owner|superuser|root/i.test(role || '')
+const truthy = (v: string) => {
+  const t = (v || '').trim()
+  if (/^(no|not|non|never|false|disabled|unenrolled|unprotected)\b/i.test(t)) return false
+  // "Enabled (SMS)", "Registered", "Enforced", "MFA enabled" all mean MFA is on.
+  return /^(yes|true|1|enabled|on|y|enrolled|protected|registered|enforced)\b/i.test(t) || /\b(enabled|enrolled|protected)$/i.test(t)
+}
+export const isAdminRole = (role: string) =>
+  !/\b(non|not|no)[- ]?admin/i.test(role || '') && /admin|owner|superuser|root/i.test(role || '')
 const grantKey = (g: Pick<Grant, 'app' | 'email'>) => `${g.app.trim().toLowerCase()}|${g.email.trim().toLowerCase()}`
 
 /**
@@ -139,6 +165,8 @@ const grantKey = (g: Pick<Grant, 'app' | 'email'>) => `${g.app.trim().toLowerCas
  * - GitHub org/enterprise membership report: login,name,role,2fa_enabled
  *   (login-based, often no email and no last-login column; saml_name_id used
  *   as the identity when present)
+ * - Microsoft 365 / Entra: User principal name,Display name,Account enabled,MFA status
+ * - Okta: login,email,firstName,lastName,status (DEPROVISIONED/SUSPENDED/STAGED)
  * - AWS IAM credential report: user,arn,password_last_used,mfa_active
  *   ("no_information"/"N/A" mean never / not applicable)
  * Identity is stored in `email` even when it is a login with no "@".
@@ -157,16 +185,16 @@ export function parseCsv(text: string, app: string): Grant[] {
     }
     return -1
   }
-  const ei = ix('email', 'email_address', 'primary_email', 'user_email', 'saml_name_id', 'verified_email', 'account_email')
+  const ei = ix('email', 'email_address', 'primary_email', 'user_email', 'user_principal_name', 'upn', 'saml_name_id', 'verified_email', 'account_email')
   const idi = ei >= 0 ? ei : ix('login', 'username', 'user', 'user_name', 'account')
   const ni = ix('name', 'full_name', 'fullname', 'display_name', 'displayname')
-  const fni = ix('first_name')
-  const lni = ix('last_name')
-  const ri = ix('role', 'account_type', 'permission', 'permissions', 'access_level', 'membership_role')
+  const fni = ix('first_name', 'firstname')
+  const lni = ix('last_name', 'lastname')
+  const ri = ix('role', 'account_type', 'permission', 'permissions', 'access_level', 'membership_role', 'user_type')
   const mi = ix(
     'mfa', 'mfa_active', 'mfa_enabled', 'has_2fa', '2fa', '2fa_enabled', 'two_factor_enabled',
     'two_factor_authentication', '2_step_verification_enrollment', '2_step_verification_protection',
-    'enrolled_in_2sv', 'is_enrolled_in_2sv', '2sv_enrolled',
+    'enrolled_in_2sv', 'is_enrolled_in_2sv', '2sv_enrolled', 'mfa_status', 'multifactor_authentication', 'multi_factor_authentication_status',
   )
   const li = ix(
     'last_login', 'last_sign_in', 'last_sign_in_time', 'last_login_time', 'lastlogin',
@@ -174,7 +202,8 @@ export function parseCsv(text: string, app: string): Grant[] {
   )
   const si = ix('status', 'user_account_status', 'account_status', 'employment', 'employment_status')
   const ai = ix('app', 'application', 'service')
-  const xi = ix('external', 'is_external', 'guest')
+  const xi = ix('external', 'is_external', 'guest', 'outside_collaborator', 'is_outside_collaborator')
+  const accountEnabled = ix('account_enabled', 'is_enabled')
   const adminFlag = ix('is_admin', 'admin', 'is_super_admin', 'super_admin', 'delegated_admin', 'is_delegated_admin')
   if (idi < 0) return []
   const byKey = new Map<string, Grant>()
@@ -187,15 +216,18 @@ export function parseCsv(text: string, app: string): Grant[] {
     // Slack puts the role in `status`; other exports use a role column.
     let role = ((ri >= 0 && c[ri]) || '').trim()
     if (!role && /admin|owner|guest|member/i.test(status)) role = status
-    if (!role && adminFlag >= 0 && truthy(c[adminFlag] || ''))
-      role = /super/.test(h[adminFlag]) ? 'Super Admin' : 'Admin'
+    if (!role && adminFlag >= 0 && (truthy(c[adminFlag] || '') || isAdminRole(c[adminFlag] || '')))
+      role = /super/.test(h[adminFlag]) || /super/i.test(c[adminFlag] || '') ? 'Super Admin' : 'Admin'
     if (!role) role = 'member'
     const grantApp = ((ai >= 0 && c[ai]) || app).trim() || app
-    const employment = /leaver|left|terminated|departed|offboarded/i.test(status)
+    const employment = /leaver|left|terminated|departed|offboarded|former|ex[- ]employee/i.test(status)
       ? 'leaver'
-      : /deactivated|suspended|archived|blocked|disabled/i.test(status)
+      : /deactivated|suspended|archived|blocked|disabled|deprovisioned|deleted|removed/i.test(status) ||
+          (accountEnabled >= 0 && /^(false|no|0)$/i.test((c[accountEnabled] || '').trim()))
         ? 'deactivated'
-        : 'active'
+        : /invited|pending|staged/i.test(status)
+          ? 'invited'
+          : 'active'
     const name =
       (ni >= 0 ? (c[ni] || '').trim() : '') ||
       [fni >= 0 ? (c[fni] || '').trim() : '', lni >= 0 ? (c[lni] || '').trim() : ''].filter(Boolean).join(' ')
@@ -207,7 +239,7 @@ export function parseCsv(text: string, app: string): Grant[] {
       role,
       admin: isAdminRole(role),
       mfa: mi >= 0 ? truthy(c[mi] || '') : false,
-      external: (xi >= 0 && truthy(c[xi] || '')) || /guest/i.test(role),
+      external: (xi >= 0 && (truthy(c[xi] || '') || /^external/i.test((c[xi] || '').trim()))) || /guest|external/i.test(role),
       employment,
       lastLogin: li >= 0 ? normalizeDate(c[li] || '') : '',
       lastLoginKnown: li >= 0,
@@ -233,7 +265,18 @@ export function mergeGrants(existing: Grant[], incoming: Grant[]): { grants: Gra
   for (const g of incoming) {
     const prev = byKey.get(grantKey(g))
     if (prev) {
-      byKey.set(grantKey(g), { ...g, id: prev.id, review: prev.review, sample: prev.sample && g.sample ? true : undefined })
+      byKey.set(grantKey(g), {
+        ...g,
+        id: prev.id,
+        review: prev.review,
+        name: g.name || prev.name,
+        // A re-import from an export with no last-login column must not erase
+        // dormancy evidence gathered from an earlier, richer export.
+        ...(g.lastLoginKnown === false && prev.lastLogin
+          ? { lastLogin: prev.lastLogin, lastLoginKnown: true }
+          : {}),
+        sample: prev.sample && g.sample ? true : undefined,
+      })
       updated++
     } else {
       byKey.set(grantKey(g), g)
@@ -263,17 +306,23 @@ export function sanitizeGrants(value: unknown): Grant[] | null {
       admin: typeof r.admin === 'boolean' ? r.admin : isAdminRole(role),
       mfa: r.mfa === true,
       external: r.external === true,
-      employment: ['leaver','deactivated'].includes(String(r.employment)) ? String(r.employment) : 'active',
+      employment: ['leaver','deactivated','invited'].includes(String(r.employment)) ? String(r.employment) : 'active',
       lastLogin: normalizeDate(String(r.lastLogin || '')),
       lastLoginKnown: r.lastLoginKnown !== false,
       review: ['approved', 'revoke'].includes(String(r.review)) ? String(r.review) : 'pending',
       ...(r.sample === true ? { sample: true } : {}),
     })
   }
-  return mergeGrants([], out).grants
+  const merged = mergeGrants([], out).grants
+  const seen = new Set<string>()
+  for (const g of merged) {
+    if (seen.has(g.id)) g.id = `imp-${grantKey(g).replace(/[^a-z0-9]+/g, '-')}-${seen.size}`
+    seen.add(g.id)
+  }
+  return merged
 }
 
-export const guard = (s: string) => (/^[=+\-@]/.test(s) ? "'" + s : s)
+export const guard = (s: string) => (/^\s*[=+\-@|]/.test(s) || /^[\t\r]/.test(s) ? "'" + s : s)
 const csvCell = (v: unknown) => {
   const s = guard(String(v))
   return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s
@@ -290,7 +339,7 @@ export function filterGrants(g: Grant[], query: string, app: string): Grant[] {
   return g.filter(
     (x) =>
       (app === 'All apps' || x.app === app) &&
-      (!q || `${x.email} ${x.name} ${x.app} ${x.role} ${x.employment}`.toLowerCase().includes(q)),
+      (!q || `${x.email} ${x.name} ${x.app} ${x.role} ${x.employment}${x.admin ? ' admin' : ''}${x.external ? ' external guest' : ''}${x.mfa ? ' mfa' : ' no-mfa no mfa'}`.toLowerCase().includes(q)),
   )
 }
 

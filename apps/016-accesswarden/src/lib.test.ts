@@ -237,3 +237,80 @@ describe('real admin-console export formats', () => {
     expect(g[0]).toMatchObject({ admin: true, mfa: true, lastLogin: '2026-12-20' })
   })
 })
+
+describe('audit edge cases (2026-12-26 deep audit)', () => {
+  it('US MM/DD/YYYY, epoch and month-name dates; dormant boundary 90 vs 91', () => {
+    expect(normalizeDate('12/24/2026')).toBe('2026-12-24')
+    expect(normalizeDate('24/12/2026')).toBe('2026-12-24')
+    expect(normalizeDate('01/12/2026')).toBe('2026-12-01') // ambiguous stays DD/MM
+    expect(normalizeDate('1766534400')).toBe('2025-12-24')
+    expect(normalizeDate('December 24, 2026')).toBe('2026-12-24')
+    expect(normalizeDate('24 Dec 2026')).toBe('2026-12-24')
+    const base = sampleGrants(now)[0]
+    expect(findings([{ ...base, lastLogin: '2026-09-27' }], now).some((x) => x.kind === 'Dormant 90d+')).toBe(false) // exactly 90d
+    expect(findings([{ ...base, lastLogin: '2026-09-26' }], now).some((x) => x.kind === 'Dormant 90d+')).toBe(true) // 91d
+    expect(findings([{ ...base, lastLogin: '2027-06-01' }], now).some((x) => x.kind === 'Future last-login date')).toBe(true)
+  })
+
+  it('Microsoft 365 and Okta exports', () => {
+    const m365 = parseCsv(
+      'User principal name,Display name,Account enabled,Last sign-in,MFA status\nalice@acme.com,Alice A,false,2026-01-01,Registered\nbob@acme.com,Bob B,true,2026-12-20,Not registered',
+      'Microsoft 365',
+    )
+    expect(m365).toHaveLength(2)
+    expect(m365[0]).toMatchObject({ email: 'alice@acme.com', name: 'Alice A', employment: 'deactivated', mfa: true })
+    expect(m365[1].mfa).toBe(false)
+    const okta = parseCsv(
+      'login,email,firstName,lastName,status,lastLogin\na,a@acme.com,Alice,Smith,DEPROVISIONED,2026-01-01\nb,b@acme.com,Bob,Jones,STAGED,\nc,c@acme.com,Cat,Lee,ACTIVE,2026-12-25',
+      'Okta',
+    )
+    expect(okta.map((g) => g.employment)).toEqual(['deactivated', 'invited', 'active'])
+    expect(okta[0].name).toBe('Alice Smith')
+    // Invited/deactivated get one low note, no MFA/dormant/external pile-up.
+    const f = findings(okta, now)
+    expect(f.filter((x) => x.detail.includes('b@acme.com'))).toHaveLength(1)
+    expect(f.some((x) => x.kind === 'Pending invite')).toBe(true)
+  })
+
+  it('word-valued flags, non-admin role, deleted/former statuses, outside collaborator', () => {
+    const g = parseCsv(
+      'email,role,external,mfa\na@x.com,Member (non-admin),External,Enabled (SMS)\nb@x.com,member,Internal,Not enabled',
+      'Notion',
+    )
+    expect(g[0]).toMatchObject({ admin: false, external: true, mfa: true })
+    expect(g[1]).toMatchObject({ external: false, mfa: false })
+    expect(parseCsv('email,is_admin,mfa\na@x.com,Admin,no', 'X')[0].admin).toBe(true)
+    expect(parseCsv('email,status\na@x.com,Deleted', 'X')[0].employment).toBe('deactivated')
+    expect(parseCsv('email,employment\na@x.com,Former employee', 'X')[0].employment).toBe('leaver')
+    expect(parseCsv('login,role,2fa_enabled,outside_collaborator\nagency,member,true,true', 'GitHub')[0].external).toBe(true)
+  })
+
+  it('deactivated admins do not count toward sprawl or external findings', () => {
+    const g = Array.from({ length: 4 }, (_, i) => ({
+      ...sampleGrants(now)[0], id: 'd' + i, email: `d${i}@c.com`, employment: 'deactivated', external: true,
+    }))
+    const f = findings(g, now)
+    expect(f).toHaveLength(4)
+    expect(f.every((x) => x.kind === 'Deactivated/suspended account')).toBe(true)
+  })
+
+  it('formula guard covers leading space/tab/pipe; re-import without last-login keeps dormancy evidence', () => {
+    const csv = reviewCsv([{ ...sampleGrants(now)[0], name: '  =2+2', role: '\t@SUM(A1)', email: '|evil' }])
+    expect(csv).toContain("'  =2+2")
+    expect(csv).toContain("'\t@SUM(A1)")
+    expect(csv).toContain("'|evil")
+    const rich = parseCsv('email,role,mfa,last_login\nx@c.com,admin,yes,2026-01-01', 'Slack')
+    const poor = parseCsv('email,status,has-2fa\nx@c.com,Workspace Admin,1', 'Slack')
+    const { grants } = mergeGrants(rich, poor)
+    expect(grants[0].lastLogin).toBe('2026-01-01')
+    expect(grants[0].lastLoginKnown).toBe(true)
+  })
+
+  it('sanitizeGrants makes duplicate ids unique', () => {
+    const g = sanitizeGrants([
+      { id: 'same', app: 'Slack', email: 'a@c.com' },
+      { id: 'same', app: 'GitHub', email: 'a@c.com' },
+    ])!
+    expect(new Set(g.map((x) => x.id)).size).toBe(2)
+  })
+})
