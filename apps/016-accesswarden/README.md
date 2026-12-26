@@ -7,11 +7,44 @@ AccessWarden flags, in fix order: leavers who still have access, admins without 
 dormant 90d+ accounts, external users, admin sprawl (>3 admins per app), and no-MFA users.
 Then run an access review: approve/revoke every grant and export the checklist CSV.
 
-Example: Rahul left in August but is still in Slack; an agency dev is GitHub admin with
-no MFA and hasn't logged in since September. Both surface as HIGH on the checkpoint.
+Example: Rahul left months ago but is still in Slack; an agency dev is GitHub
+Organization Owner with no MFA and hasn't logged in for ~115 days. Both surface as
+HIGH on the checkpoint, next to Slack's admin sprawl (4 workspace admins).
 
 Honest limit: import-based audit, no live SaaS API connection in v1. Revocation happens
 in each SaaS admin console — AccessWarden produces the evidence and the decision list.
+
+## How to import — 3 steps
+
+1. **Export** — in each app's admin console, export the users/members list as CSV.
+2. **Import** — People tab → name the app → pick the CSV. Real admin-console
+   exports are recognised as-is (verified by fixture tests in `src/lib.test.ts`):
+   Slack member list (`username,email,status,has-2fa,fullname…` — status carries
+   the role, guests become external, bots are skipped), Slack analytics
+   (`email_address,account_type,last_active_date`, one row per day), Google
+   Workspace download (`First Name,Last Name,Email Address,Status,Last sign-in,
+   2-Step Verification enrollment`, incl. Suspended / "Never signed in"), GitHub
+   org membership report (`login,name,role,2fa_enabled` — login identity, no
+   email needed), AWS IAM credential report (`user,password_last_used,mfa_active`,
+   `no_information` = never), plus generic `email,name,role,mfa,last_login,status`.
+   Quoted commas, CRLF, BOM and semicolon delimiters are handled; invalid dates are
+   normalised. Exports with no last-login column (Slack member list, GitHub) report
+   dormancy as *unknown* instead of false-flagging everyone as never logged in.
+   Suspended/deactivated accounts are reported once, at low severity — they cannot
+   sign in. Re-importing a fresher export **merges** by app + identity — no
+   duplicates, and your approve/revoke decisions are kept.
+3. **Review** — fix HIGH findings first (severity filter chips on the Checkpoint),
+   search/filter people, then approve/revoke on the Review tab and export the
+   checklist CSV.
+
+## Sample data
+
+First run loads clearly-labelled **SAMPLE** data: 14 fictional grants across Slack,
+GitHub, Google Workspace, Notion, AWS and Stripe (`northwind.example`), covering a
+leaver, external admins, dormant accounts, admin sprawl and clean users. Last-login
+dates are generated relative to today, so the demo never goes stale. Use
+**Clear sample & start blank** (Checkpoint banner or Data tab) to remove it and run a
+real audit; a blank start persists across restarts.
 
 ## Download
 - Android APK + Windows installer: https://github.com/Adventureronline/SaaS-Apps/releases/tag/accesswarden-v0.1.0
@@ -27,3 +60,7 @@ Companion backend in `server/`: Python FastAPI (`/grants`, `/grants/{id}/review`
 Docker + docker-compose (api + postgres). Findings rules mirror the app exactly.
 
 Run backend: `cd server && docker compose up --build` → http://localhost:8000/docs
+
+## Develop
+`npm test` (Vitest: sample offsets, CSV quoting/dedupe, date handling, review
+persistence) · `npm run build` · `npm run dev`
