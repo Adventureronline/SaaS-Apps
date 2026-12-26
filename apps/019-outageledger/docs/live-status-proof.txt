@@ -1,0 +1,34 @@
+== https://www.githubstatus.com/api/v2/status.json
+{"page":{"id":"kctbh9vrtdwd","name":"GitHub","url":"https://www.githubstatus.com","time_zone":"Etc/UTC","updated_at":"2026-12-26T14:54:08.387Z"},"status":{"indicator":"none","description":"All Systems Operational"}}
+HTTP 200 CORS:*
+
+== https://www.cloudflarestatus.com/api/v2/status.json
+{"page":{"id":"yh6f0r4529hb","name":"Cloudflare Status","url":"https://www.cloudflarestatus.com","time_zone":"Etc/UTC","updated_at":"2026-12-26T13:27:08.156Z"},"status":{"indicator":"minor","description":"Partially Degraded Service"}}
+
+HTTP 200 CORS:
+
+== https://discordstatus.com/api/v2/status.json
+{"page":{"id":"srhpyqt94yxb","name":"Discord","url":"https://discordstatus.com","time_zone":"America/Los_Angeles","updated_at":"2026-12-26T06:54:16.504-08:00"},"status":{"indicator":"none","description":"All Systems Operational"}}
+HTTP 200 CORS:*
+
+== https://status.openai.com/api/v2/status.json
+{"page":{"id":"01JMDK9XYNY6RXSED6SDWW50WY","name":"OpenAI","url":"https://status.openai.com/","updated_at":"2026-12-10T17:49:04Z"},"status":{"description":"All Systems Operational","indicator":"none"}}
+
+HTTP 200 CORS:*
+
+== https://www.vercel-status.com/api/v2/status.json
+{"page":{"id":"lvglq8h0mdyh","name":"Vercel","url":"https://www.vercel-status.com","time_zone":"Etc/UTC","updated_at":"2026-12-26T14:54:15.067Z"},"status":{"indicator":"none","description":"All Systems Operational"}}
+HTTP 200 CORS:*
+
+== https://status.stripe.com/api/v2/status.json
+<!DOCTYPE html>
+<html data-reactroot="">
+  <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Stripe system status</title>
+    <meta charset="UTF-8">
+    <meta name="description" content="Check Stripe system status and see recent API status updates.">
+    <link href="/stylesheets/style.css" rel="stylesheet" type="text/css">
+    <link rel="alternate" type="ap
+2026-12-26T15:06:27Z
+NOTE Stripe removed: status.stripe.com/api/v2/status.json returns 404 HTML (not Statuspage JSON) verified live. Cloudflare CORS * with Origin. Cloudflare indicator minor at proof time.
