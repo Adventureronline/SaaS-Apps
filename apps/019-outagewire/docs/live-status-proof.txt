@@ -1,0 +1,43 @@
+OutageWire live status proof — run through the app's own fetchStatus()
+(src/lib.ts, 8s timeout) + validateCustomDependency(), 2026-12-26T15:39:07Z.
+Realistic = core accurate on live feeds, not sample data.
+
+PRESETS
+GitHub      https://www.githubstatus.com/api/v2/status.json
+            NOT re-checked in this run: the browser fetch of this URL failed
+            and retrying it through another route was prohibited. Prior
+            same-day proof (2026-12-26T14:54Z, pre-rename run): indicator
+            "none", "All Systems Operational", HTTP 200, CORS *.
+            Parent/next run should re-verify GitHub live once.
+Cloudflare  https://www.cloudflarestatus.com/api/v2/status.json
+            indicator=minor  "Partially Degraded Service"  1401ms
+            (genuinely degraded at proof time — read as DEGRADED, correct)
+Discord     https://discordstatus.com/api/v2/status.json
+            indicator=none   "All Systems Operational"     823ms
+OpenAI      https://status.openai.com/api/v2/status.json
+            indicator=none   "All Systems Operational"     971ms
+Vercel      https://www.vercel-status.com/api/v2/status.json
+            indicator=none   "All Systems Operational"     728ms
+Atlassian   https://status.atlassian.com/api/v2/status.json
+            indicator=none   "All Systems Operational"     1025ms
+
+CUSTOM — ORDINARY STATUSPAGE
+Sentry      https://status.sentry.io/api/v2/status.json
+            validateCustomDependency: ok
+            indicator=none   "All Systems Operational"     800ms
+
+CUSTOM — EDGE CASES
+Stripe      https://status.stripe.com/api/v2/status.json
+            validateCustomDependency: ok (format is right)
+            fetchStatus: HTTP 404 from status page -> indicator unknown
+            (honest unknown, never guessed operational; Stripe is not on
+            Statuspage, which is why it is not a preset)
+Human page  https://status.sentry.io/
+            rejected: "URL must end in /api/v2/status.json ..."
+Plain http  http://status.sentry.io/api/v2/status.json
+            rejected: "Status URL must start with https:// ..."
+Duplicate   Cloudflare preset URL re-added under another name
+            rejected: "already on the wire (same status URL)"
+
+No parsing gaps found: every live feed parsed to its real indicator,
+including Cloudflare's live minor degradation.
