@@ -3,25 +3,23 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { Capacitor } from '@capacitor/core';
 import * as L from './lib';
 
-interface State { subs: L.Sub[]; assigns: L.Assign[]; savings: L.Saving[]; threshold: number; home: L.Currency; fx: { rates: Record<string, number>; date: string; fetched: string } | null; manualRate: string }
+interface State { subs: L.Sub[]; assigns: L.Assign[]; savings: L.Saving[]; threshold: number; home: L.Currency; fx: { rates: Record<string, number>; date: string; fetched: string } | null; manualRate: string; manualCurrency: L.Currency | '' }
 const KEY = 'seatwarden-v1';
-const blank: State = { subs: [], assigns: [], savings: [], threshold: 60, home: 'INR', fx: null, manualRate: '' };
-function load(): State { try { return { ...blank, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return blank; } }
-const samples = (): Partial<State> => {
-  const subs: L.Sub[] = [
-    { id: L.uid(), tool: 'Slack', vendor: 'Salesforce', category: 'Chat', seatsBought: 50, pricePerSeatMinor: 1500, cycle: 'monthly', currency: 'USD', renewalDate: L.addDays(L.todayISO(), 40), noticeDays: 30, owner: 'IT', notes: '', sample: true },
-    { id: L.uid(), tool: 'Figma', vendor: 'Figma', category: 'Design', seatsBought: 20, pricePerSeatMinor: 18000, cycle: 'annual', currency: 'USD', renewalDate: L.addDays(L.todayISO(), 90), noticeDays: 30, owner: 'Design', notes: '', sample: true },
-    { id: L.uid(), tool: 'Zoom', vendor: 'Zoom', category: 'Meetings', seatsBought: 30, pricePerSeatMinor: 1300, cycle: 'monthly', currency: 'USD', renewalDate: L.addDays(L.todayISO(), 15), noticeDays: 30, owner: 'IT', notes: '', sample: true }];
-  const assigns: L.Assign[] = [];
-  const add = (tool: string, n: number, last: string, st: L.Assign['status']) => { for (let i = 0; i < n; i++) assigns.push({ id: L.uid(), tool, person: `Sample ${tool} user ${assigns.length + 1}`, email: '', lastActive: last, status: st, role: '', sample: true }); };
-  add('Slack', 33, L.addDays(L.todayISO(), -2), 'active'); add('Slack', 5, L.addDays(L.todayISO(), -140), 'active'); add('Slack', 4, L.addDays(L.todayISO(), -200), 'left');
-  add('Figma', 14, L.addDays(L.todayISO(), -1), 'active'); add('Figma', 2, L.addDays(L.todayISO(), -95), 'active');
-  add('Zoom', 22, L.addDays(L.todayISO(), -3), 'active'); add('Zoom', 3, L.addDays(L.todayISO(), -120), 'left');
-  return { subs, assigns };
-};
+const blank: State = { subs: [], assigns: [], savings: [], threshold: 60, home: 'INR', fx: null, manualRate: '', manualCurrency: '' };
+function load(): State {
+  try {
+    const s = { ...blank, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
+    if (!Array.isArray(s.subs) || !Array.isArray(s.assigns) || !Array.isArray(s.savings)) return blank;
+    // Legacy manual override was not tied to a currency: bind it to the home
+    // currency it was entered under, never carry it to a different one.
+    if (s.manualRate && !s.manualCurrency) s.manualCurrency = s.home;
+    return s;
+  } catch { return blank; }
+}
+const samples = () => L.makeSamples(L.todayISO());
 
 export default function App() {
-  const [st, setSt] = useState<State>(() => { const s = load(); if (location.hash === '#samples' && s.subs.length === 0) { const sm = samples(); return { ...s, subs: sm.subs!, assigns: sm.assigns!, fx: s.fx || { rates: { INR: 92.89, EUR: 0.93502, GBP: 0.78278 }, date: '2026-12-24', fetched: L.todayISO() } }; } return s; });
+  const [st, setSt] = useState<State>(() => { const s = load(); if (location.hash === '#samples' && s.subs.length === 0) { const sm = samples(); return { ...s, subs: sm.subs, assigns: sm.assigns, fx: s.fx || { rates: { INR: 92.89, EUR: 0.93502, GBP: 0.78278 }, date: '2026-12-24', fetched: '2026-12-24' } }; } return s; });
   const [tab, setTab] = useState<'box' | 'reclaim' | 'import' | 'vault'>('box');
   const [msg, setMsg] = useState('');
   const [preview, setPreview] = useState<{ kind: string; items: any[]; warnings: string[]; dupes: number } | null>(null);
@@ -32,9 +30,11 @@ export default function App() {
   const rates = useMemo(() => {
     const r = { ...(st.fx?.rates || {}) };
     const m = parseFloat(st.manualRate);
-    if (m > 0 && st.home !== 'USD') r[st.home] = m; // manual USD->home override
+    // Override applies only to the currency it was entered for.
+    if (m > 0 && Number.isFinite(m) && st.home !== 'USD' && st.manualCurrency === st.home) r[st.home] = m;
     return r;
-  }, [st.fx, st.manualRate, st.home]);
+  }, [st.fx, st.manualRate, st.manualCurrency, st.home]);
+  const manualActive = parseFloat(st.manualRate) > 0 && st.manualCurrency === st.home && st.home !== 'USD';
   const homeMinor = (minor: number, cur: L.Currency) => L.convertMinor(minor, cur, st.home, rates);
   const recons = useMemo(() => st.subs.map(s => L.reconcile(s, st.assigns, st.threshold, today)), [st, today]);
   const dupCats = L.duplicateCategories(st.subs);
@@ -48,31 +48,51 @@ export default function App() {
   }, [recons, rates, st.home]);
   const reclaimRows = useMemo(() => recons.flatMap(r => [
     ...r.leavers.map(a => ({ r, a, why: 'Left the company' })),
-    ...r.ghost.map(a => ({ r, a, why: a.lastActive ? `Inactive since ${a.lastActive}` : 'No last-active date' })),
-  ]).sort((x, y) => (homeMinor(y.r.monthlyWasteMinor, y.r.sub.currency) || 0) - (homeMinor(x.r.monthlyWasteMinor, x.r.sub.currency) || 0)), [recons, rates]);
+    ...r.ghost.map(a => ({ r, a, why: !a.lastActive ? 'No last-active date'
+      : !L.isValidISODate(a.lastActive) ? `Last-active date "${a.lastActive}" is invalid — check the source data`
+      : L.daysBetween(a.lastActive, today) < 0 ? `Last-active ${a.lastActive} is in the future — check the source data`
+      : `Inactive since ${a.lastActive} (${L.daysBetween(a.lastActive, today)}d)` })),
+  // Sorted by THIS seat's yearly value, not the tool's total waste.
+  ]).sort((x, y) => (homeMinor(L.monthlyPerSeat(y.r.sub), y.r.sub.currency) ?? -1) - (homeMinor(L.monthlyPerSeat(x.r.sub), x.r.sub.currency) ?? -1)), [recons, rates]);
 
   async function fetchFx() {
     setFxMsg('Fetching live rates…');
     try {
-      const res = await fetch('https://api.frankfurter.dev/v1/latest?base=USD&symbols=INR,EUR,GBP');
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const j = await res.json();
-      setSt(s => ({ ...s, fx: { rates: j.rates, date: j.date, fetched: today } }));
-      setFxMsg(`Live rates loaded — rate date ${j.date} (Frankfurter, ECB reference).`);
+      // Primary: Frankfurter v2 (v1 is deprecated). Fallback: v1. A payload
+      // that fails validation never overwrites a good cache.
+      let fx: L.FxPayload | null = null, source = 'Frankfurter v2';
+      try {
+        const res = await fetch('https://api.frankfurter.dev/v2/rates?base=USD&quotes=INR,EUR,GBP');
+        if (res.ok) fx = L.parseFxV2(await res.json());
+      } catch { /* fall through to v1 */ }
+      if (!fx) {
+        source = 'Frankfurter v1 (fallback)';
+        const res = await fetch('https://api.frankfurter.dev/v1/latest?base=USD&symbols=INR,EUR,GBP');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        fx = L.parseFxV1(await res.json());
+      }
+      if (!fx) throw new Error('unexpected FX response');
+      const loaded = fx;
+      setSt(s => ({ ...s, fx: { rates: loaded.rates, date: loaded.date, fetched: today } }));
+      setFxMsg(`Live rates loaded — rate date ${loaded.date} (${source}, reference rates).`);
     } catch (e: any) {
-      setFxMsg(st.fx ? `Offline — using cached rates from ${st.fx.date} (stale, labelled).` : 'Could not fetch rates and none cached. Set a manual USD rate in Vault, or reconnect.');
+      setFxMsg(st.fx ? `Offline — using cached rates dated ${st.fx.date}${L.isFxStale(st.fx.date, today) ? ' (stale)' : ''}.` : 'Could not fetch rates and none cached. Set a manual USD rate in Vault, or reconnect.');
     }
   }
   useEffect(() => { if (!st.fx || st.fx.fetched !== today) fetchFx(); /* once on open */ }, []); // eslint-disable-line
 
   function reclaim(r: L.Recon, a: L.Assign) {
-    const monthly = homeMinor(L.monthlyPerSeat(r.sub), r.sub.currency) || 0;
+    const monthly = homeMinor(L.monthlyPerSeat(r.sub), r.sub.currency);
+    if (monthly === null) { setMsg(`No ${r.sub.currency}→${st.home} rate yet, so the saving can't be priced honestly. Refresh FX in Vault (or set a manual rate), then reclaim.`); return; }
     setSt(s => ({ ...s, assigns: s.assigns.map(x => x.id === a.id ? { ...x, reclaimed: today } : x),
       savings: [...s.savings, { id: L.uid(), tool: r.sub.tool, person: a.person, seats: 1, monthlyMinorHome: monthly, date: today, evidence: 'Marked reclaimed in SeatWarden' }] }));
     setMsg(`Reclaimed ${a.person}'s ${r.sub.tool} seat — ${L.fmtMoney(monthly * 12, st.home)}/year added to savings ledger. Now actually remove it at the vendor before renewal.`);
   }
   function cutUnused(r: L.Recon) {
-    const monthly = (homeMinor(L.monthlyPerSeat(r.sub), r.sub.currency) || 0) * r.unused;
+    const per = homeMinor(L.monthlyPerSeat(r.sub), r.sub.currency);
+    if (per === null) { setMsg(`No ${r.sub.currency}→${st.home} rate yet, so the saving can't be priced honestly. Refresh FX in Vault (or set a manual rate), then cut.`); return; }
+    if (!confirm(`Cut ${r.unused} unassigned ${r.sub.tool} seats? SeatWarden records the saving; you still reduce the seat count at the vendor.`)) return;
+    const monthly = per * r.unused;
     setSt(s => ({ ...s, subs: s.subs.map(x => x.id === r.sub.id ? { ...x, seatsBought: x.seatsBought - r.unused } : x),
       savings: [...s.savings, { id: L.uid(), tool: r.sub.tool, person: `${r.unused} unassigned seats cut`, seats: r.unused, monthlyMinorHome: monthly, date: today, evidence: 'Seat count reduced in SeatWarden' }] }));
     setMsg(`Cut ${r.unused} unassigned ${r.sub.tool} seats — ${L.fmtMoney(monthly * 12, st.home)}/year. Confirm the reduction with the vendor before ${r.noticeBy || 'renewal'}.`);
@@ -85,16 +105,34 @@ export default function App() {
   }
   function applyPreview() {
     if (!preview) return;
-    setSt(s => preview.kind === 'subs' ? { ...s, subs: [...s.subs, ...preview.items] } : { ...s, assigns: [...s.assigns, ...preview.items] });
-    setMsg(`Imported ${preview.items.length} ${preview.kind === 'subs' ? 'subscriptions' : 'assignments'} (${preview.dupes} duplicates skipped).`);
+    // Re-dedupe against CURRENT state: the preview may be stale if data
+    // changed (samples loaded, another import) while it sat open.
+    let applied = 0, skipped = preview.dupes;
+    setSt(s => {
+      if (preview.kind === 'subs') {
+        const seen = new Set(s.subs.map(x => L.norm(x.tool)));
+        const fresh = preview.items.filter((x: L.Sub) => !seen.has(L.norm(x.tool)));
+        applied = fresh.length; skipped += preview.items.length - fresh.length;
+        return { ...s, subs: [...s.subs, ...fresh] };
+      }
+      const live = s.assigns.filter(a => !a.reclaimed);
+      const eKeys = new Set(live.filter(a => a.email).map(a => L.norm(a.tool) + '|' + L.norm(a.email)));
+      const pKeys = new Set(live.map(a => L.norm(a.tool) + '|' + L.norm(a.person)));
+      const fresh = preview.items.filter((x: L.Assign) =>
+        !(x.email && eKeys.has(L.norm(x.tool) + '|' + L.norm(x.email))) && !pKeys.has(L.norm(x.tool) + '|' + L.norm(x.person)));
+      applied = fresh.length; skipped += preview.items.length - fresh.length;
+      return { ...s, assigns: [...s.assigns, ...fresh] };
+    });
+    setMsg(`Imported ${applied} ${preview.kind === 'subs' ? 'subscriptions' : 'assignments'} (${skipped} duplicates skipped).`);
     setPreview(null); setTab('box');
   }
   function download(name: string, text: string, type = 'text/csv') {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
   }
   function exportReport() {
-    const lines = [['Tool','Category','Seats bought','Assigned','Active','Ghost','Leaver','Unused','Reclaimable','Monthly waste (own currency)','Currency','Renewal','Notice by'].join(',')];
-    for (const r of recons) lines.push([r.sub.tool, r.sub.category, r.sub.seatsBought, r.assigned, r.activeUsers, r.ghost.length, r.leavers.length, r.unused, r.reclaimable, (r.monthlyWasteMinor / 100).toFixed(2), r.sub.currency, r.sub.renewalDate, r.noticeBy].map(L.csvCell).join(','));
+    const lines = [['Tool','Category','Seats bought','Assigned','Active','Ghost','Leaver','Unused','Over-assigned','Reclaimable','Monthly waste (own currency)','Currency',`Monthly waste (${st.home})`,'FX rate date','Renewal','Notice by'].join(',')];
+    for (const r of recons) { const hw = homeMinor(r.monthlyWasteMinor, r.sub.currency);
+      lines.push([r.sub.tool, r.sub.category, r.sub.seatsBought, r.assigned, r.activeUsers, r.ghost.length, r.leavers.length, r.unused, r.overAssigned, r.reclaimable, (r.monthlyWasteMinor / 100).toFixed(2), r.sub.currency, hw === null ? 'no rate' : (hw / 100).toFixed(2), manualActive ? 'manual override' : (st.fx?.date || ''), r.sub.renewalDate, r.noticeBy].map(L.csvCell).join(',')); }
     download('seatwarden-report.csv', lines.join('\n'));
   }
   async function alerts() {
@@ -103,7 +141,7 @@ export default function App() {
     const body = soon.map(r => `${r.sub.tool} renews in ${r.renewalIn}d — cut ${r.reclaimable} seats by ${r.noticeBy}`).join('\n');
     if (Capacitor.isNativePlatform()) {
       await LocalNotifications.requestPermissions();
-      await LocalNotifications.schedule({ notifications: soon.map((r, i) => ({ id: 700 + i, title: `SeatWarden: ${r.sub.tool} renewal`, body: `Renews in ${r.renewalIn} days. Notice deadline ${r.noticeBy}. ${r.reclaimable} reclaimable seats.`, schedule: { at: new Date(Date.now() + 60000) } })) });
+      await LocalNotifications.schedule({ notifications: soon.map((r, i) => ({ id: 700000 + (Date.now() % 100000) + i, title: `SeatWarden: ${r.sub.tool} renewal`, body: `Renews in ${r.renewalIn} days. Notice deadline ${r.noticeBy}. ${r.reclaimable} reclaimable seats.`, schedule: { at: new Date(Date.now() + 60000) } })) });
       setMsg('Renewal alerts scheduled on this device.');
     } else if ('Notification' in window) { await Notification.requestPermission(); new Notification('SeatWarden renewals', { body }); setMsg(body); }
     else setMsg(body);
@@ -114,25 +152,41 @@ export default function App() {
     <header>
       <div className="brand"><span className="seat-ico">▣</span><div><h1>SEATWARDEN</h1><p>Which seats does nobody use — and what do they cost?</p></div></div>
       <nav>
-        {(['box','reclaim','import','vault'] as const).map(t => <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'box' ? 'Box Office' : t === 'reclaim' ? `Reclaim (${reclaimRows.length})` : t === 'import' ? 'Import' : 'Vault'}</button>)}
+        {(['box','reclaim','import','vault'] as const).map(t => <button key={t} aria-pressed={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'box' ? 'Box Office' : t === 'reclaim' ? `Reclaim (${reclaimRows.length})` : t === 'import' ? 'Import' : 'Vault'}</button>)}
         <button className="gold" onClick={() => setForm({ tool: '', vendor: '', category: '', seatsBought: 10, price: '15', cycle: 'monthly', currency: 'USD', renewalDate: '', noticeDays: 30, owner: '' })}>+ Subscription</button>
       </nav>
     </header>
-    {msg && <div className="msg" onClick={() => setMsg('')}>{msg}</div>}
+    {msg && <div className="msg" role="status" onClick={() => setMsg('')}>{msg}</div>}
     <section className="totals">
       <div><b>{L.fmtMoney(totals.spend, st.home)}/mo</b><span>Total seat spend</span></div>
       <div className="waste"><b>{L.fmtMoney(totals.waste, st.home)}/mo</b><span>Wasted on unused seats</span></div>
       <div><b>{L.fmtMoney(totals.waste * 12, st.home)}/yr</b><span>Reclaimable per year</span></div>
       <div className="saved"><b>{L.fmtMoney(realized, st.home)}/yr</b><span>Realized savings ledger</span></div>
     </section>
-    <p className="fxline">{st.fx ? <>Rates: 1 USD = {st.home === 'USD' ? '1 USD' : `${(rates[st.home] || 0).toFixed(2)} ${st.home}`} · rate date {st.fx.date}{st.fx.fetched !== today ? ' · cached (stale)' : ''} · Frankfurter/ECB</> : 'No FX rates yet — totals in other currencies need rates (Vault).'}
+    <p className="fxline">{manualActive
+      ? <>Manual rate override: 1 USD = {rates[st.home]} {st.home} (set in Vault — totals use this, not live FX).</>
+      : st.fx ? <>Rates: 1 USD = {st.home === 'USD' ? '1 USD' : `${(rates[st.home] || 0).toFixed(2)} ${st.home}`} · rate date {st.fx.date} ({L.fxAgeDays(st.fx.date, today)}d old){L.isFxStale(st.fx.date, today) ? ' · STALE — refresh in Vault' : ''} · Frankfurter reference rates, not a transaction rate</>
+      : 'No FX rates yet — totals in other currencies need rates (Vault).'}
       {totals.unknownFx > 0 && <> · {totals.unknownFx} subscription(s) excluded from totals: no rate.</>}
-      {' '}Annual prices normalized to monthly. Every figure comes from your data — no industry averages.</p>
+      {' '}Annual prices normalized to monthly (rounded to the nearest paise/cent per seat). Every figure comes from your data — no industry averages.</p>
+    {fxMsg && tab !== 'vault' && <p className="fxline" role="status">{fxMsg}</p>}
 
     {tab === 'box' && <>
-      {st.subs.length === 0 && <div className="empty"><h2>The house is dark.</h2>
-        <p>Import what you're billed for and who actually uses it (Import tab), add a subscription manually, or load labelled samples to see the seat map.</p>
-        <button className="gold" onClick={() => { const s = samples(); setSt(x => ({ ...x, subs: s.subs!, assigns: s.assigns! })); }}>Load labelled samples</button></div>}
+      {st.subs.length === 0 && <div className="empty"><h2>The house is dark — let's find your wasted seats.</h2>
+        <ol className="steps">
+          <li><b>1. What you're billed for</b> — a CSV of tools, seats bought, price per seat and renewal date (or add one subscription by hand).</li>
+          <li><b>2. Who actually uses it</b> — a CSV of people per tool with last-login date and active/left status.</li>
+          <li><b>3. The reclaim list</b> — SeatWarden prices every unused, ghost and leaver seat and tells you the notice deadline to cut by.</li>
+        </ol>
+        <p>Nothing leaves this device and no login is needed. Not sure yet? Load the labelled samples — fictional people, dates relative to today — and clear them any time.</p>
+        <div className="row center">
+          <button className="gold" onClick={() => { const s = samples(); setSt(x => ({ ...x, subs: s.subs, assigns: s.assigns })); setMsg('Samples loaded: 5 fictional subscriptions. Notice the duplicate Chat category, Zoom\'s passed notice deadline, and Notion renewing soon. Clear them from the banner when you import your own data.'); }}>Load labelled samples</button>
+          <button onClick={() => setTab('import')}>Import my CSVs</button>
+        </div></div>}
+      {st.subs.some(x => x.sample) && <div className="samplebar" role="note">
+        <span><b>Samples on stage:</b> fictional people and prices, dates relative to the day you loaded them — not your data.</span>
+        <button onClick={() => { if (confirm('Clear all sample subscriptions and people? Your own data stays.')) setSt(x => ({ ...x, subs: x.subs.filter(y => !y.sample), assigns: x.assigns.filter(y => !y.sample) })); }}>Clear samples</button>
+        <button onClick={() => setTab('import')}>Import my data</button></div>}
       {Object.entries(dupCats).map(([c, tools]) => <div key={c} className="dup">Duplicate category “{c}”: {tools.join(' + ')} — paying for two tools that do the same job?</div>)}
       <div className="grid">{recons.map(r => <article key={r.sub.id} className="card">
         <div className="cardhead"><div><h3>{r.sub.tool}{r.sub.sample && <em> SAMPLE</em>}</h3><span>{r.sub.category || 'uncategorized'} · {r.sub.vendor}</span></div>
@@ -140,14 +194,15 @@ export default function App() {
         <SeatMap r={r} />
         <ul className="facts">
           <li>{r.sub.seatsBought} bought · {r.activeUsers} active · {r.ghost.length} ghost · {r.leavers.length} leaver · {r.unused} unassigned</li>
+          {r.overAssigned > 0 && <li className="bad">{r.assigned} people assigned to {r.sub.seatsBought} bought seats — {r.overAssigned} over. Waste is capped at what you actually pay; check for duplicate rows or a bigger plan.</li>}
           <li>{L.fmtMoney(r.sub.pricePerSeatMinor, r.sub.currency)}/seat/{r.sub.cycle === 'annual' ? 'yr' : 'mo'}{r.sub.cycle === 'annual' ? ` (= ${L.fmtMoney(L.monthlyPerSeat(r.sub), r.sub.currency)}/mo)` : ''}</li>
           {r.sub.renewalDate && <li className={r.noticePassed ? 'bad' : r.renewalIn <= 45 ? 'warn' : ''}>Renews {r.sub.renewalDate} ({r.renewalIn}d) · notice by {r.noticeBy}{r.noticePassed ? ' — PASSED' : ''}</li>}
-          {r.reclaimable > 0 && <li className="act">Cut {r.reclaimable} seats before {r.noticeBy || 'renewal'} → save {L.fmtMoney((homeMinor(r.monthlyWasteMinor, r.sub.currency) ?? 0) * 12, st.home)}/yr</li>}
+          {r.reclaimable > 0 && <li className="act">Cut {r.reclaimable} seats before {r.noticeBy || 'renewal'} → save {(() => { const hw = homeMinor(r.monthlyWasteMinor, r.sub.currency); return hw === null ? `${L.fmtMoney(r.monthlyWasteMinor * 12, r.sub.currency)}/yr (no FX rate yet)` : `${L.fmtMoney(hw * 12, st.home)}/yr`; })()}</li>}
         </ul>
         <div className="row">
           {r.unused > 0 && <button onClick={() => cutUnused(r)}>Cut {r.unused} unassigned</button>}
           <button onClick={() => setTab('reclaim')}>Reclaim people</button>
-          <button className="ghostbtn" onClick={() => { if (confirm(`Remove ${r.sub.tool}?`)) setSt(s => ({ ...s, subs: s.subs.filter(x => x.id !== r.sub.id) })); }}>Remove</button>
+          <button className="ghostbtn" onClick={() => { if (confirm(`Remove ${r.sub.tool} and its ${r.assigned} assignments? Savings ledger entries stay.`)) setSt(s => ({ ...s, subs: s.subs.filter(x => x.id !== r.sub.id), assigns: s.assigns.filter(x => L.norm(x.tool) !== L.norm(r.sub.tool)) })); }}>Remove</button>
         </div>
       </article>)}</div>
       {st.subs.length > 0 && <div className="row"><button onClick={alerts}>Renewal alerts</button><button onClick={exportReport}>Export finance CSV</button><button onClick={() => window.print()}>Print report</button></div>}
@@ -158,7 +213,7 @@ export default function App() {
       {reclaimRows.length === 0 && <p>No ghost or leaver seats. Empty chairs: none. 🎭</p>}
       {reclaimRows.map(({ r, a, why }) => <div key={a.id} className="reclaimrow">
         <div><b>{a.person}</b> — {r.sub.tool}<span>{why}{a.email ? ` · ${a.email}` : ''}</span></div>
-        <div className="money">{L.fmtMoney((homeMinor(L.monthlyPerSeat(r.sub), r.sub.currency) ?? 0) * 12, st.home)}/yr</div>
+        <div className="money">{(() => { const v = homeMinor(L.monthlyPerSeat(r.sub), r.sub.currency); return v === null ? `${L.fmtMoney(L.monthlyPerSeat(r.sub) * 12, r.sub.currency)}/yr · no FX` : `${L.fmtMoney(v * 12, st.home)}/yr`; })()}</div>
         <button className="gold" onClick={() => reclaim(r, a)}>Mark reclaimed</button></div>)}
       {st.savings.length > 0 && <><h3>Savings ledger — {L.fmtMoney(realized, st.home)}/yr realized</h3>
         {st.savings.map(s => <div key={s.id} className="reclaimrow"><div><b>{s.tool}</b> — {s.person}<span>{s.date} · {s.evidence}</span></div><div className="money">{L.fmtMoney(s.monthlyMinorHome * 12, st.home)}/yr</div></div>)}</>}
@@ -172,19 +227,24 @@ export default function App() {
       <p className="hint">Example billed row: <code>Slack,50,15,monthly,USD,2027-01-15,Chat</code> · Example user row: <code>Slack,Asha,asha@co.com,2026-12-20,active</code></p>
       {preview && <div className="preview"><h3>Preview: {preview.items.length} new, {preview.dupes} duplicates skipped</h3>
         {preview.warnings.map((w, i) => <p key={i} className="warn">⚠ {w}</p>)}
+        {preview.kind === 'assigns' && (() => { const known = new Set(st.subs.map(x => L.norm(x.tool)));
+          const orphans = [...new Set(preview.items.map((x: L.Assign) => x.tool).filter(t => !known.has(L.norm(t))))];
+          return orphans.length ? <p className="warn">⚠ No subscription yet for: {orphans.join(', ')} — these people won't appear on a seat map until that billed row exists (check spelling matches the billed CSV exactly).</p> : null; })()}
         <pre>{preview.items.slice(0, 8).map((x: any) => preview.kind === 'subs' ? `${x.tool} — ${x.seatsBought} seats × ${L.fmtMoney(x.pricePerSeatMinor, x.currency)}/${x.cycle}` : `${x.tool} — ${x.person} (${x.status}, last ${x.lastActive || '?'})`).join('\n')}{preview.items.length > 8 ? `\n…and ${preview.items.length - 8} more` : ''}</pre>
         <div className="row"><button className="gold" onClick={applyPreview}>Apply import</button><button onClick={() => setPreview(null)}>Discard</button></div></div>}
     </section>}
 
     {tab === 'vault' && <section className="panel"><h2>Vault & settings</h2>
-      <label>Home currency <select value={st.home} onChange={e => setSt(s => ({ ...s, home: e.target.value as L.Currency }))}>{(['INR','USD','EUR','GBP'] as const).map(c => <option key={c}>{c}</option>)}</select></label>
+      <label>Home currency <select value={st.home} onChange={e => setSt(s => ({ ...s, home: e.target.value as L.Currency, manualRate: '', manualCurrency: '' }))}>{(['INR','USD','EUR','GBP'] as const).map(c => <option key={c}>{c}</option>)}</select></label>
       <label>Ghost threshold <select value={st.threshold} onChange={e => setSt(s => ({ ...s, threshold: +e.target.value }))}>{[30, 60, 90].map(d => <option key={d} value={d}>{d} days inactive</option>)}</select></label>
       <div className="row"><button onClick={fetchFx}>Refresh live FX rates</button></div>
       {fxMsg && <p>{fxMsg}</p>}
-      <label>Manual USD→{st.home} rate override (blank = live) <input value={st.manualRate} onChange={e => setSt(s => ({ ...s, manualRate: e.target.value }))} placeholder={st.fx?.rates[st.home]?.toString() || ''} /></label>
+      {st.home === 'USD'
+        ? <p className="hint">Home currency is USD, the FX base — no manual override needed; other currencies convert from live rates.</p>
+        : <label>Manual USD→{st.home} rate override (blank = live; cleared when home currency changes) <input inputMode="decimal" value={st.manualCurrency === st.home ? st.manualRate : ''} onChange={e => setSt(s => ({ ...s, manualRate: e.target.value, manualCurrency: s.home }))} placeholder={st.fx?.rates[st.home]?.toString() || ''} /></label>}
       <div className="row">
         <button onClick={() => download('seatwarden-backup.json', JSON.stringify(st, null, 2), 'application/json')}>JSON backup</button>
-        <label className="filebtn">Restore<input type="file" accept=".json" hidden onChange={e => e.target.files?.[0]?.text().then(t => { try { setSt({ ...blank, ...JSON.parse(t) }); setMsg('Restored.'); } catch { setMsg('Restore failed: not a SeatWarden backup.'); } })} /></label>
+        <label className="filebtn">Restore<input type="file" accept=".json" hidden onChange={e => e.target.files?.[0]?.text().then(t => { try { const j = JSON.parse(t); if (!j || !Array.isArray(j.subs) || !Array.isArray(j.assigns) || !Array.isArray(j.savings)) throw new Error('shape'); setSt({ ...blank, ...j }); setMsg('Restored.'); } catch { setMsg('Restore failed: not a SeatWarden backup.'); } })} /></label>
         <button onClick={exportReport}>Finance CSV</button>
         <button className="ghostbtn" onClick={() => { if (confirm('Clear samples?')) setSt(s => ({ ...s, subs: s.subs.filter(x => !x.sample), assigns: s.assigns.filter(x => !x.sample) })); }}>Clear samples</button>
         <button className="ghostbtn" onClick={() => { if (confirm('Erase everything on this device?')) setSt(blank); }}>Erase all</button>
@@ -201,8 +261,13 @@ export default function App() {
       <label>Renewal date<input type="date" value={form.renewalDate} onChange={e => setForm({ ...form, renewalDate: e.target.value })} /></label>
       <label>Notice days<input type="number" value={form.noticeDays} onChange={e => setForm({ ...form, noticeDays: +e.target.value })} /></label>
       <div className="row"><button className="gold" onClick={() => {
+        const price = L.parseMoneyMinor(String(form.price || ''));
         if (!form.tool.trim()) { setMsg('Tool name required.'); return; }
-        setSt(s => ({ ...s, subs: [...s.subs, { id: L.uid(), tool: form.tool.trim(), vendor: form.vendor, category: form.category, seatsBought: form.seatsBought, pricePerSeatMinor: Math.round(parseFloat(form.price || '0') * 100), cycle: form.cycle, currency: form.currency, renewalDate: form.renewalDate, noticeDays: form.noticeDays, owner: form.owner, notes: '' }] }));
+        if (st.subs.some(x => L.norm(x.tool) === L.norm(form.tool))) { setMsg(`"${form.tool.trim()}" already exists — one row per tool (give a second plan a distinct name).`); return; }
+        if (!Number.isInteger(form.seatsBought) || form.seatsBought < 0) { setMsg('Seats bought must be a whole number, 0 or more.'); return; }
+        if (price === null) { setMsg('Price per seat must be a non-negative amount like 15 or 15.50.'); return; }
+        if (!Number.isInteger(form.noticeDays) || form.noticeDays < 0) { setMsg('Notice days must be a whole number, 0 or more.'); return; }
+        setSt(s => ({ ...s, subs: [...s.subs, { id: L.uid(), tool: form.tool.trim(), vendor: form.vendor, category: form.category, seatsBought: form.seatsBought, pricePerSeatMinor: price, cycle: form.cycle, currency: form.currency, renewalDate: form.renewalDate, noticeDays: form.noticeDays, owner: form.owner, notes: '' }] }));
         setForm(null);
       }}>Save</button><button onClick={() => setForm(null)}>Cancel</button></div>
     </div></div>}
@@ -210,13 +275,15 @@ export default function App() {
   </div>;
 }
 function SeatMap({ r }: { r: L.Recon }) {
-  const cap = 30;
+  // Cap high enough that ghost/leaver/unassigned seats are actually visible
+  // on a 50-seat tool (a 30 cap showed only active seats + "+20").
+  const cap = 60;
   const cells: string[] = [
     ...Array(r.activeUsers).fill('active'), ...Array(r.ghost.length).fill('ghost'),
     ...Array(r.leavers.length).fill('leaver'), ...Array(r.unused).fill('unused')];
   const shown = cells.slice(0, cap);
-  return <div className="seatmap" aria-label={`${r.activeUsers} active, ${r.ghost.length} ghost, ${r.leavers.length} leaver, ${r.unused} unassigned seats`}>
-    {shown.map((c, i) => <span key={i} className={`seat ${c}`} style={{ animationDelay: `${Math.min(i * 18, 700)}ms` }} title={c}>{c === 'leaver' ? '✕' : ''}</span>)}
+  return <div className={`seatmap${cells.length > 30 ? ' dense' : ''}`} aria-label={`${r.activeUsers} active, ${r.ghost.length} ghost, ${r.leavers.length} leaver, ${r.unused} unassigned seats`}>
+    {shown.map((c, i) => <span key={i} className={`seat ${c}`} style={{ animationDelay: `${Math.min(i * 10, 450)}ms` }} title={c}>{c === 'leaver' ? '✕' : ''}</span>)}
     {cells.length > cap && <span className="more">+{cells.length - cap}</span>}
     <div className="legend"><i className="seat active" /> active <i className="seat ghost" /> ghost <i className="seat leaver">✕</i> leaver <i className="seat unused" /> unassigned</div>
   </div>;

@@ -1,4 +1,19 @@
-USD HTTP 200 ACAO * {"amount":1.0,"base":"USD","date":"2026-12-24","rates":{"EUR":0.93502,"GBP":0.78278,"INR":92.89}}
-EUR HTTP 200 ACAO * {"amount":1.0,"base":"EUR","date":"2026-12-24","rates":{"GBP":0.83718,"INR":99.3505,"USD":1.0695}}
-GBP HTTP 200 ACAO * {"amount":1.0,"base":"GBP","date":"2026-12-24","rates":{"EUR":1.1945,"INR":118.67,"USD":1.2775}}
-INR HTTP 200 ACAO * {"amount":1.0,"base":"INR","date":"2026-12-24","rates":{"EUR":0.010065,"GBP":0.0084266,"USD":0.010765}}
+SeatWarden live FX proof — checked 2026-12-26 (Sat) ~21:03 IST
+Primary source: Frankfurter v2 (api.frankfurter.dev/v2/rates?base=USD&quotes=INR,EUR,GBP)
+  HTTP 200, CORS access-control-allow-origin: *, no key.
+  Rates (units per 1 USD), rate date 2026-12-26:
+  EUR 0.93534 · GBP 0.78216 · INR 92.78
+Real seat amounts, app formula round(minor / rate[from] * rate[home]):
+  $15.00 Slack seat        -> INR 1391.70
+  EUR 6.50 Teams seat      -> INR 644.76
+  GBP 11.99 Zoom seat      -> INR 1422.26
+  INR 650 Notion seat      -> USD 7.01
+  $180.00 Figma annual     -> EUR 168.36
+Fallback: Frankfurter v1 /v1/latest — HTTP 200 but carries
+  Deprecation: @1779103800 and Link successor-version -> /v2/rates,
+  which is why v2 is primary. v1 rate date 2026-12-24 (ECB business-day
+  lag): EUR 0.93502 · GBP 0.78278 · INR 92.89.
+Cross-check (v1 amount endpoint, its own 2026-12-24 rates):
+  $15 -> INR 1393.42 (= 15 x 92.89, matches app formula at v1 rates)
+  EUR 6.50 -> INR 645.78 · GBP 11.99 -> INR 1422.88 · INR 650 -> USD 6.9972
+Reference rates, not transaction rates. Reproduce: node scripts/fx-proof.mjs
