@@ -1,0 +1,3 @@
+Live status proof 2026-12-27T07:01:08Z
+GitHub none All Systems Operational; Cloudflare minor Partially Degraded Service (genuine);
+OpenAI none; Vercel none. Statuspage /api/v2/status.json, CORS *.
