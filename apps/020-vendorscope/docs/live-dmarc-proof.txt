@@ -1,0 +1,6 @@
+VendorScope live DMARC proof 2026-12-27 via Cloudflare DoH (cloudflare-dns.com/dns-query TXT)
+google.com _dmarc: v=DMARC1; p=reject; rua=mailto:mailauth-reports@google.com
+github.com _dmarc: v=DMARC1; p=quarantine; sp=reject; pct=100
+stripe.com _dmarc: v=DMARC1; p=reject; pct=100
+neverssl.com _dmarc: no Answer (genuinely missing)
+App + server parse p= policy; failed lookup = unknown error, never scored as missing.
