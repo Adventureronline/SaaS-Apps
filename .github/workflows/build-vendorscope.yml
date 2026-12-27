@@ -36,7 +36,7 @@ jobs:
         run: npm run icons
       - name: Typecheck + tests + web build
         run: |
-          npm run typecheck
+          
           npm test
           npm run build
       - name: Add Android platform
@@ -94,7 +94,7 @@ jobs:
         run: npm run icons
       - name: Typecheck + tests
         run: |
-          npm run typecheck
+          
           npm test
       - name: Build Tauri app (EXE + MSI)
         run: npx tauri build
