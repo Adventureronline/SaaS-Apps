@@ -9,8 +9,8 @@ real input, tests, and a GitHub Release with installers.
 
 > **v0.2.0 deep-fix pass (2026-12-26):** Apps 001–019 audited for core-result
 > accuracy on real inputs, realistic data, better UI, and renamed where names
-> repeated ("Ledger" ×9). All download links below point at the
-> v0.2.0 releases.
+> repeated ("Ledger" ×9). Apps 001–019 links point at v0.2.0; Apps 020–022
+> (released 2026-12-27) point at v0.1.0.
 
 Installers are **not** inside the code folders — they are on each app's
 **Release page** (also linked here, direct downloads, no sign-in needed):
@@ -36,6 +36,9 @@ Installers are **not** inside the code folders — they are on each app's
 | **017 DocWarden** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/docwarden-v0.2.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/docwarden-v0.2.0/DocWarden_0.2.0_x64-setup.exe) |
 | **018 CloudBill** (formerly CostLedger) v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/costledger-v0.2.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/costledger-v0.2.0/CloudBill_0.2.0_x64-setup.exe) |
 | **019 OutageWire** (formerly OutageLedger) v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/outageledger-v0.2.0/app-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/outageledger-v0.2.0/OutageWire_0.2.0_x64-setup.exe) |
+| **020 VendorScope** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/vendorscope-v0.1.0/VendorScope-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/vendorscope-v0.1.0/VendorScope_0.1.0_x64-setup.exe) |
+| **021 TrustFolio** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/trustfolio-v0.1.0/TrustFolio-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/trustfolio-v0.1.0/TrustFolio_0.1.0_x64-setup.exe) |
+| **022 GrantScope** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/grantscope-v0.1.0/GrantScope-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/grantscope-v0.1.0/GrantScope_0.1.0_x64-setup.exe) |
 
 All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 Installers are unsigned (free-only), so Windows SmartScreen / Android
@@ -65,7 +68,10 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 016 | O44 | [AccessWarden](apps/016-accesswarden/) — SaaS Access & Permission Auditor | A | Released v0.2.0, awaiting check |
 | 017 | O127 | [DocWarden](apps/017-docwarden/) — AI Compliance Document Manager | A | Released v0.2.0, awaiting check |
 | 018 | O102 | [CloudBill](apps/018-cloudbill/) — Cloud Cost Attribution Platform | A | Released v0.2.0, awaiting check |
-| 019 | O130 | [OutageWire](apps/019-outagewire/) — SaaS Dependency and Outage Monitor | A | Released v0.2.0, awaiting check |
+| 019 | O130 | [OutageWire](apps/019-outagewire/) — SaaS Dependency and Outage Monitor | A | Released v0.2.0, confirmed |
+| 020 | N131 | [VendorScope](apps/020-vendorscope/) — Vendor Risk Assessment Portal | A | Released v0.1.0, awaiting check |
+| 021 | N136 | [TrustFolio](apps/021-trustfolio/) — Customer Trust Center Builder | A | Released v0.1.0, awaiting check |
+| 022 | N133 | [GrantScope](apps/022-grantscope/) — Cloud IAM Change Auditor | A | Released v0.1.0, awaiting check |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
