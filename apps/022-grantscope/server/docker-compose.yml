@@ -1,0 +1,15 @@
+# Local dev: GrantScope API + PostgreSQL. Change password before non-local use.
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      DATABASE_URL: postgresql://grantscope:changeme@postgres:5432/grantscope
+    depends_on:
+      postgres: {condition: service_healthy}
+  postgres:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: grantscope, POSTGRES_PASSWORD: changeme, POSTGRES_DB: grantscope}
+    volumes: [pg-data:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL","pg_isready -U grantscope"], interval: 3s, timeout: 3s, retries: 10}
+volumes: {pg-data: {}}

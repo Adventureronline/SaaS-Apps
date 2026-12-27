@@ -1,0 +1,11 @@
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif;background:radial-gradient(circle at 20% 0,#2e1065,#0b0618 55%);color:#ede9fe;min-height:100vh}
+.app{max-width:1180px;margin:auto;padding:28px}header{display:flex;gap:18px;align-items:center;flex-wrap:wrap}.scope{font-size:54px;color:#22d3ee;text-shadow:0 0 24px #22d3ee}
+h1{letter-spacing:.35em;margin:0;font-size:34px}header p{color:#c4b5fd;margin:4px 0}nav{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+button{background:#1e1b4b;color:#ede9fe;border:1px solid #6d28d9;border-radius:999px;padding:10px 16px;cursor:pointer}button.on,button.primary{background:#0891b2;border-color:#22d3ee;font-weight:700}
+.ticker{margin:22px 0 8px;background:#111827;border:1px solid #164e63;color:#67e8f9;padding:12px 16px;border-radius:12px;font-family:monospace}
+.msg{color:#c4b5fd}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:18px 0}.card{background:rgba(30,27,75,.75);border:1px solid #4c1d95;border-radius:18px;padding:22px}.card b{font-size:42px;display:block;color:#22d3ee}.card.danger b{color:#fb7185}.card span{color:#c4b5fd}
+.panel{background:rgba(17,24,39,.82);border:1px solid #3730a3;border-radius:20px;padding:24px;margin:16px 0}textarea{width:100%;min-height:150px;background:#0b0618;color:#ede9fe;border:1px solid #6d28d9;border-radius:12px;padding:12px;font-family:monospace}
+.finding{padding:12px 14px;border-left:5px solid #64748b;background:#1e293b;border-radius:8px;margin:8px 0}.finding.HIGH{border-color:#f43f5e}.finding.MEDIUM{border-color:#f59e0b}.finding.LOW{border-color:#22c55e}.finding small{display:block;color:#cbd5e1;margin-top:4px}
+.event{display:flex;gap:14px;padding:12px;border-bottom:1px solid #312e81}.event small{display:block;color:#a5b4fc}.prov{color:#22d3ee;font-family:monospace}.row{display:flex;gap:10px;margin:12px 0}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}footer{color:#8b5cf6;text-align:center;padding:20px}
+@media(max-width:700px){.cards{grid-template-columns:1fr 1fr}.grid2{grid-template-columns:1fr}h1{font-size:24px}nav{margin:0}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
