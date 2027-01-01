@@ -8,28 +8,44 @@ login, no cloud.
 
 ## ⬇ Download
 
-- Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/seatwarden-v0.1.0/app-debug.apk)
-- Windows: [SeatWarden_0.1.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/seatwarden-v0.1.0/SeatWarden_0.1.0_x64-setup.exe) · [MSI](https://github.com/Adventureronline/SaaS-Apps/releases/download/seatwarden-v0.1.0/SeatWarden_0.1.0_x64_en-US.msi)
-- Release: https://github.com/Adventureronline/SaaS-Apps/releases/tag/seatwarden-v0.1.0
+- Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/seatwarden-v0.3.0/app-debug.apk)
+- Windows: [SeatWarden_0.3.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/seatwarden-v0.3.0/SeatWarden_0.3.0_x64-setup.exe) · [MSI](https://github.com/Adventureronline/SaaS-Apps/releases/download/seatwarden-v0.3.0/SeatWarden_0.3.0_x64_en-US.msi)
+- Release: https://github.com/Adventureronline/SaaS-Apps/releases/tag/seatwarden-v0.3.0
 
 Unsigned free-only installers: SmartScreen *More info → Run anyway* / Android
 *Install anyway* warnings are expected.
 
 > The downloads above are the v0.1.0 release. The source in this folder is
-> ahead of it (2026-12-26 advance pass below) and has not been re-released yet.
+> v0.3.0 (2027-01-01 advance pass below), ahead of it and not yet re-released.
 
 ## What it does
 
 - **Reconciliation engine:** unused seats (bought − assigned), ghost seats
-  (inactive over a configurable 30/60/90 days, or no/invalid/future
-  last-active date), seats held by leavers, duplicate tools in the same
+  (known inactivity over a configurable 30/60/90 days), seats held by
+  leavers, duplicate tools in the same
   category, monthly/yearly waste per tool — every number traceable to your
   rows, no industry averages. Money is integer minor units end-to-end
   (annual/FX rounding at the per-seat step, cents shown when they exist),
   waste is capped at actual spend when more people are assigned than seats
   bought (flagged as over-assigned), and duplicate person rows count once.
 - **Theatre seat map** per subscription: gold = active, hollow dashed =
-  ghost, rose ✕ = leaver, outlined = unassigned (60-seat preview +N).
+  ghost, rose ✕ = leaver, amber ? = unknown, outlined = unassigned (60-seat preview +N).
+- **Vendor export presets (v0.3.0):** Google Workspace user export,
+  Microsoft 365 user/license export (one seat per assigned product) and
+  Okta app assignment/user export are auto-detected in the users import —
+  people + last activity when the export has it, otherwise **unknown**
+  (never ghost, never waste). Suspended/blocked/deprovisioned is unknown,
+  not proof someone left. Those exports carry no price, so the billed row
+  still supplies seats × price. **HR leaver cross-match:** paste/upload a
+  leaver list (email/name + optional leave date); seats still held by
+  leavers are flagged with yearly money, upcoming leavers labelled, active
+  employees never flagged. **Renewal .ics export** with notice-deadline
+  alarms (RFC 5545 escaping/folding/DTSTAMP; sample events labelled).
+  **Unknown bucket:** no/invalid/future last-active evidence is listed
+  separately and excluded from waste/totals until classified (edit-in-place
+  for subscriptions and seats). First real import/add/leaver list
+  auto-clears SAMPLE; sample rows are labelled in totals/exports and never
+  mix into real totals.
 - **Two-CSV import with preview-before-apply:** billed (tool, seats, price,
   cycle, currency, renewal) and users (tool, person, email, last login,
   status). Tolerant headers ("Price per seat (USD)", "Email address"),
@@ -40,9 +56,12 @@ Unsigned free-only installers: SmartScreen *More info → Run anyway* / Android
   day-first, ISO, or `15 Mar 2027`; impossible dates (31 Feb) are rejected.
 - **Live currency conversion** via Frankfurter **v2** reference rates
   (no key; v1 is deprecated and kept only as fallback): USD/EUR/GBP/INR,
-  home-currency setting, rate date and age always shown, rates older than
-  4 days labelled STALE, manual override bound to the currency it was
-  entered for. Annual prices normalized to monthly, labelled. Reclaim/cut
+  home-currency setting, source + rate date + checked-at always shown,
+  rates older than 4 days labelled STALE, manual override bound to the
+  currency it was entered for. **No hardcoded FX rates anywhere** (the old
+  sample-mode dated rates are gone): until live rates are fetched, totals
+  stay per-currency with “FX unknown” and no converted/partial total is
+  shown. Annual prices normalized to monthly, labelled. Reclaim/cut
   actions refuse to record a ₹0 saving when no FX rate exists.
 - **Renewal true-up:** days to renewal, notice-window deadline (flagged when
   passed), "cut X seats before this date to save Y/year" action list.
@@ -64,7 +83,7 @@ INR 92.78 per USD. Real seat amounts at those rates: $15.00 → ₹1,391.70,
 v1 still answers (rate date 2026-12-24) but sends a `Deprecation` header
 pointing at v2, so v2 is primary and v1 fallback. Proof:
 `docs/live-fx-proof.txt`, reproduce `node scripts/fx-proof.mjs`.
-Tests: 26/26 vitest (reconciliation incl. the 50-seat/$180 example,
+Tests: 33/33 vitest (v0.3.0; presets, leaver cross-match incl. inverse, unknown-never-ghost, per-currency/FX-unknown totals, ICS escaping, backup round-trip/hostile restore, plus reconciliation incl. the 50-seat/$180 example,
 over-assigned waste cap, integer minor units, ghost boundaries, FX
 staleness + v2/v1 payload parsing at live values, CSV traps/dedupe,
 relative-date samples, renewal/notice, savings).

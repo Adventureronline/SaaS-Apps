@@ -3,7 +3,7 @@ export type Status='in-use'|'in-stock'|'in-repair'|'lost'|'retired'|'disposed';
 export const ASSET_TYPES:AssetType[]=['laptop','desktop','phone','tablet','monitor','server','network','peripheral','other'];
 export const STATUSES:Status[]=['in-use','in-stock','in-repair','lost','retired','disposed'];
 export interface Hist{at:string;recordedAt:string;event:string;actor:string;note:string}
-export interface Asset{id:string;tag:string;type:AssetType;make:string;model:string;serial:string;mac:string;assignee:string;department:string;location:string;status:Status;condition:string;purchaseDate:string;costMinor:number|null;currency:string;warrantyEnd:string;expectedReturn:string;notes:string;sample?:boolean;history:Hist[]}
+export interface Asset{id:string;tag:string;name:string;type:AssetType;make:string;model:string;serial:string;mac:string;assignee:string;department:string;location:string;status:Status;condition:string;purchaseDate:string;costMinor:number|null;currency:string;warrantyEnd:string;expectedReturn:string;notes:string;sample?:boolean;source:string;checkedAt:string;history:Hist[]}
 export interface Settings{currency:string;refreshAgeYears:number;lifeMonths:Record<string,number>;salvagePct:number}
 export const defaultSettings:Settings={currency:'USD',refreshAgeYears:4,salvagePct:5,lifeMonths:{laptop:36,desktop:36,phone:24,tablet:24,monitor:60,server:72,network:72,peripheral:36,other:36}};
 export const uid=()=> (globalThis.crypto?.randomUUID?.()||'id-'+Math.random().toString(36).slice(2)+Date.now().toString(36));
@@ -36,7 +36,55 @@ export function isOverdueReturn(a:Asset,today=todayISO()){return a.status==='in-
 export const normKey=(v:string)=>(v||'').trim().toUpperCase().replace(/[\s\-_.]/g,'');
 const JUNK=new Set(['','NA','NONE','UNKNOWN','00000000','12345678','TOBEFILLEDBYOEM','DEFAULTSTRING','SYSTEMSERIALNUMBER','NOTSPECIFIED','0123456789']);
 export const isJunkSerial=(v:string)=>JUNK.has(normKey(v))||/^0+$/.test(normKey(v))||/^X+$/.test(normKey(v));
-export function nextTag(assets:Asset[]){let n=1;const used=new Set(assets.map(a=>normKey(a.tag)));while(used.has(normKey('KIT-'+String(n).padStart(4,'0'))))n++;return 'KIT-'+String(n).padStart(4,'0')}
+
+/* ---------- samples: never in totals, purged by the first real data ---------- */
+export const realAssets=(assets:Asset[])=>assets.filter(a=>!a.sample);
+export const sampleAssets=(assets:Asset[])=>assets.filter(a=>a.sample);
+/** Remove labelled samples. Used when the first real asset/import/live-check arrives. */
+export function purgeSamples(assets:Asset[]){const kept=realAssets(assets);return{assets:kept,removed:assets.length-kept.length}}
+/**
+ * Fleet book value over REAL assets only. Unknown cost/date never reads as 0:
+ * if no asset has a known value the total is null ("unknown"), and a partial
+ * total reports how many assets it could not include.
+ */
+export function fleetBookValueMinor(assets:Asset[],s:Settings,today=todayISO()){
+ let total=0,known=0,unknown=0,otherCurrency=0;
+ for(const a of realAssets(assets)){
+  if(['retired','disposed'].includes(a.status))continue;
+  const v=bookValueMinor(a,s,today);
+  if(v==null){unknown++;continue}
+  if(a.currency!==s.currency){otherCurrency++;continue}
+  total+=v;known++;
+ }
+ return{totalMinor:known?total:null,known,unknown,otherCurrency};
+}
+
+/* ---------- tag allocation: a retired/deleted number is never reused ---------- */
+export function tagNumber(tag:string):number|null{const m=(tag||'').trim().match(/^KIT-(\d+)$/i);return m?parseInt(m[1],10):null}
+export const formatTag=(n:number)=>'KIT-'+String(n).padStart(4,'0');
+/**
+ * Every tag that has ever been used by a real asset (including retired and
+ * since-deleted ones, carried in `prior`), so allocation can skip them
+ * forever. Sample tags are not burned: samples were never real labels.
+ */
+export function collectEverUsedTags(assets:Asset[],prior:string[]=[]):string[]{
+ const byKey=new Map<string,string>();
+ for(const t of prior){if(typeof t==='string'&&t.trim())byKey.set(normKey(t),t.trim())}
+ for(const a of assets){if(!a.sample&&a.tag?.trim())byKey.set(normKey(a.tag),a.tag.trim())}
+ return[...byKey.values()].sort((x,y)=>(tagNumber(x)??Number.MAX_SAFE_INTEGER)-(tagNumber(y)??Number.MAX_SAFE_INTEGER)||x.localeCompare(y));
+}
+/**
+ * Next free KIT number: always one past the highest number ever used.
+ * Gaps below the maximum are NOT filled — a gap may be a retired or deleted
+ * asset whose printed label is still out in the world.
+ */
+export function nextTag(assets:Asset[],everUsedTags:string[]=[]){
+ let max=0;
+ for(const a of assets){const n=tagNumber(a.tag);if(n!=null&&n>max)max=n}
+ for(const t of everUsedTags){const n=tagNumber(t);if(n!=null&&n>max)max=n}
+ return formatTag(max+1);
+}
+export const tagWasEverUsed=(tag:string,everUsedTags:string[])=>everUsedTags.some(t=>normKey(t)===normKey(tag));
 export function qrPayload(a:Asset){return 'KITVAULT:'+a.tag}
 /** Accept current KITVAULT: labels and legacy KITLEDGER: labels already printed. Returns the tag, or null. */
 export function parseQrPayload(text:string):string|null{const m=(text||'').trim().match(/^KIT(?:VAULT|LEDGER):\s*(.+)$/i);return m?m[1].trim():null}
@@ -57,7 +105,9 @@ export function parseManuf(text:string):Map<string,string>{const m=new Map<strin
 export function lookupOui(map:Map<string,string>,mac:string):string|null{const hex=mac.replace(/:/g,'').toUpperCase();
  for(const len of [9,7,6]){const hit=map.get(hex.slice(0,len));if(hit)return hit;}
  return null;}
-export function parseCsv(text:string):Record<string,string>[]{
+
+/* ---------- CSV parsing + Intune / Jamf / Snipe-IT presets ---------- */
+export function parseCsvRows(text:string):string[][]{
  const src=(text||'').replace(/^\uFEFF/,'');
  const rows:string[][]=[];let row:string[]=[],cur='',q=false,fieldStart=true;
  for(let i=0;i<src.length;i++){const c=src[i];
@@ -67,76 +117,302 @@ export function parseCsv(text:string):Record<string,string>[]{
   else if(c==='\n'){row.push(cur);rows.push(row);row=[];cur='';fieldStart=true}
   else if(c!=='\r'){cur+=c;if(c.trim())fieldStart=false}}
  if(cur||row.length){row.push(cur);rows.push(row)}
- const clean=rows.filter(r=>r.some(c=>c.trim()));
+ return rows.filter(r=>r.some(c=>c.trim()));
+}
+const normHeader=(h:string)=>h.trim().toLowerCase().replace(/[^a-z0-9]/g,'');
+export function csvHeaders(text:string):string[]{const rows=parseCsvRows(text);return rows.length?rows[0].map(normHeader):[]}
+export function parseCsv(text:string):Record<string,string>[]{
+ const clean=parseCsvRows(text);
  if(clean.length<2)return[];
- const head=clean[0].map(h=>h.trim().toLowerCase().replace(/[^a-z0-9]/g,''));
+ const head=clean[0].map(normHeader);
  return clean.slice(1).map(r=>Object.fromEntries(head.map((h,i)=>[h,(r[i]||'').trim()])));
+}
+export type ImportPreset='intune'|'jamf'|'snipe-it'|'generic';
+export const PRESET_LABELS:Record<ImportPreset,string>={intune:'Microsoft Intune export',jamf:'Jamf export','snipe-it':'Snipe-IT export',generic:'CSV import'};
+/**
+ * Detect which system a CSV came from by its header fingerprint, so the
+ * preview can name the source (provenance) and preset defaults can apply.
+ * Column mapping itself is universal — an unrecognised file still imports.
+ */
+export function detectImportPreset(headers:string[]):ImportPreset{
+ const h=new Set(headers.map(normHeader));
+ const score=(weights:Record<string,number>)=>Object.entries(weights).reduce((s,[k,w])=>s+(h.has(k)?w:0),0);
+ const scores:Record<Exclude<ImportPreset,'generic'>,number>={
+  intune:score({devicename:2,primaryuserupn:3,manageddeviceid:3,azureaddeviceid:3,compliance:2,compliancestate:2,enrollmentdate:2,wifimac:2,ethernetmac:1,operatingsystem:1,osversion:1,imei:1,user:1,primaryuser:2,userprincipalname:2}),
+  jamf:score({computername:3,realname:2,modelidentifier:3,username:1,lastcheckin:1,building:1,room:1,department:1}),
+  'snipe-it':score({assettag:2,assignedto:3,statuslabel:3,category:1,warrantyexpires:2,purchasecost:1,company:1}),
+ };
+ const ranked=(Object.entries(scores)as[Exclude<ImportPreset,'generic'>,number][]).sort((a,b)=>b[1]-a[1]);
+ // Need a real fingerprint, and a clear winner — a tie stays generic.
+ if(ranked[0][1]>=3&&ranked[0][1]>ranked[1][1])return ranked[0][0];
+ return'generic';
 }
 const pick=(r:Record<string,string>,...ks:string[])=>{for(const k of ks)if(r[k])return r[k];return''};
 const has=(r:Record<string,string>,...ks:string[])=>ks.some(k=>k in r&&r[k]!=='');
-export interface ImportResult{assets:Asset[];added:number;updated:number;skipped:{row:number;reason:string}[];warnings:string[]}
-export function importAssets(existing:Asset[],text:string,actor='import'):ImportResult{
- const rows=parseCsv(text);const out=existing.map(a=>({...a,history:[...(a.history||[])]}));
+const TYPE_SYNONYMS:Record<string,AssetType>={laptop:'laptop',laptops:'laptop',notebook:'laptop',notebooks:'laptop',macbook:'laptop',desktop:'desktop',desktops:'desktop',workstation:'desktop',workstations:'desktop',pc:'desktop',phone:'phone',phones:'phone',mobile:'phone','mobile-phone':'phone','mobile-phones':'phone',smartphone:'phone',smartphones:'phone',iphone:'phone',tablet:'tablet',tablets:'tablet',ipad:'tablet',monitor:'monitor',monitors:'monitor',display:'monitor',displays:'monitor',server:'server',servers:'server',network:'network',networking:'network',switch:'network',switches:'network',router:'network',routers:'network',firewall:'network',peripheral:'peripheral',peripherals:'peripheral',keyboard:'peripheral',mouse:'peripheral',headset:'peripheral',dock:'peripheral',printer:'peripheral',other:'other'};
+export function mapAssetType(raw:string):AssetType|null{
+ const t=(raw||'').trim().toLowerCase().replace(/[\s_]+/g,'-');
+ if((ASSET_TYPES as string[]).includes(t))return t as AssetType;
+ return TYPE_SYNONYMS[t]||null;
+}
+const STATUS_SYNONYMS:Record<string,Status>={'in-use':'in-use','in use':'in-use',deployed:'in-use','checked out':'in-use','checked-out':'in-use',assigned:'in-use','in-stock':'in-stock','in stock':'in-stock','ready to deploy':'in-stock','ready-to-deploy':'in-stock',available:'in-stock','in storage':'in-stock','in-repair':'in-repair','in repair':'in-repair','out for repair':'in-repair',broken:'in-repair',repair:'in-repair',lost:'lost','lost/stolen':'lost',stolen:'lost',missing:'lost',retired:'retired',archived:'retired',decommissioned:'retired',disposed:'disposed',disposal:'disposed',scrapped:'disposed'};
+export function mapStatus(raw:string):Status|null{
+ const s=(raw||'').trim().toLowerCase().replace(/_/g,'-');
+ if((STATUSES as string[]).includes(s))return s as Status;
+ return STATUS_SYNONYMS[s]||STATUS_SYNONYMS[s.replace(/-/g,' ')]||null;
+}
+/** Conservative type guess from OS + model keywords; anything unclear stays unknown ('other'). */
+export function inferTypeFromOs(os:string,model:string,name=''):AssetType|null{
+ const o=(os||'').toLowerCase(),m=`${model} ${name}`.toLowerCase();
+ if(/ipad/.test(m))return'tablet';
+ if(/iphone/.test(m))return'phone';
+ if(/macbook/.test(m))return'laptop';
+ if(/\b(imac|mac mini|mac pro|mac studio)\b/.test(m))return'desktop';
+ if(/ios/.test(o))return'phone';
+ if(/ipados/.test(o))return'tablet';
+ if(/android/.test(o))return/\b(tab|pad)\b/.test(m)?'tablet':'phone';
+ return null; // Windows/macOS/Linux alone cannot tell laptop from desktop — unknown, not a guess.
+}
+export interface ImportResult{assets:Asset[];added:number;updated:number;skipped:{row:number;reason:string}[];warnings:string[];preset:ImportPreset;presetLabel:string;source:string;checkedAt:string;samplesPurged:number}
+export function importAssets(existing:Asset[],text:string,actor='import',opts:{everUsedTags?:string[];now?:string}={}):ImportResult{
+ const preset=detectImportPreset(csvHeaders(text));
+ const presetLabel=PRESET_LABELS[preset];
+ const checkedAt=opts.now||new Date().toISOString();
+ const rows=parseCsv(text);
+ const isSampleRow=(r:Record<string,string>)=>/^(sample|yes|true|1)$/i.test(pick(r,'sample'));
+ // First real import auto-clears SAMPLE data (only when no real asset exists
+ // yet — samples re-added later beside real data stay, labelled and excluded).
+ let samplesPurged=0;
+ let base=existing;
+ if(existing.length&&realAssets(existing).length===0&&rows.some(r=>!isSampleRow(r))){
+  const p=purgeSamples(existing);base=p.assets;samplesPurged=p.removed;
+ }
+ const out=base.map(a=>({...a,history:[...(a.history||[])]}));
+ const everUsed=[...(opts.everUsedTags||[])];
  const skipped:{row:number;reason:string}[]=[];const warnings:string[]=[];let added=0,updated=0;
+ if(samplesPurged)warnings.push(`First real import: ${samplesPurged} labelled sample asset(s) cleared automatically.`);
  const seenSerial=new Map<string,number>(),seenTag=new Map<string,number>();
  rows.forEach((r,idx)=>{
   const rowNo=idx+2;
-  const tag=pick(r,'tag','assettag','id','assetid');const serial=pick(r,'serial','serialnumber','sn');
+  // Preset exports carry their own numeric/GUID "id" — that is not an asset
+  // tag. Only a generic sheet may use id/assetid as the tag.
+  const tag=preset==='generic'?pick(r,'tag','assettag','id','assetid'):pick(r,'assettag','tag');
+  const serial=pick(r,'serial','serialnumber','sn','systemserialnumber');
   const junk=isJunkSerial(serial);
   if(serial&&junk)warnings.push(`Row ${rowNo}: placeholder serial "${serial}" — not used for matching.`);
   if(/^\d+\.?\d*e\+?\d+$/i.test(serial))warnings.push(`Row ${rowNo}: serial looks Excel-mangled (scientific notation).`);
-  const sKey=junk?'':normKey(serial),tKey=normKey(tag);
+  const name=pick(r,'name','devicename','computername','hostname','displayname');
+  const macRaw=pick(r,'mac','macaddress','wifimac','ethernetmac','wlanmac','primarymacaddress');
+  const mac=macRaw?parseMac(macRaw):null;
+  if(macRaw&&!mac)warnings.push(`Row ${rowNo}: MAC "${macRaw}" not recognised — ignored.`);
+  const sKey=junk?'':normKey(serial),tKey=normKey(tag),mKey=mac?normKey(mac):'';
   if(sKey&&seenSerial.has(sKey)){skipped.push({row:rowNo,reason:'duplicate serial in file (first row kept)'});return}
   if(tKey&&seenTag.has(tKey)){skipped.push({row:rowNo,reason:'duplicate tag in file (first row kept)'});return}
   if(sKey)seenSerial.set(sKey,rowNo);if(tKey)seenTag.set(tKey,rowNo);
   const byTag=tKey?out.find(a=>normKey(a.tag)===tKey):undefined;
   const bySerial=sKey?out.find(a=>!isJunkSerial(a.serial)&&normKey(a.serial)===sKey):undefined;
-  if(byTag&&bySerial&&byTag.id!==bySerial.id){skipped.push({row:rowNo,reason:'tag and serial point to different assets — conflict, review manually'});return}
+  const byMac=mKey?out.find(a=>a.mac&&normKey(a.mac)===mKey):undefined;
+  const matches=[byTag,bySerial,byMac].filter(Boolean)as Asset[];
+  if(new Set(matches.map(a=>a.id)).size>1){skipped.push({row:rowNo,reason:'tag, serial and/or MAC point to different assets — conflict, review manually'});return}
+  let target=matches[0];
+  if(!target&&!tKey&&!sKey&&!mKey&&name){
+   // No tag/serial/MAC identity: re-import dedupe falls back to the device
+   // name from the same source, and only when it is unambiguous.
+   const named=out.filter(a=>a.name&&normKey(a.name)===normKey(name)&&(!a.source||a.source===presetLabel));
+   if(named.length===1)target=named[0];
+   else if(named.length>1)warnings.push(`Row ${rowNo}: "${name}" has no tag/serial/MAC and matches ${named.length} existing assets by name — added separately, review for duplicates.`);
+   else warnings.push(`Row ${rowNo}: "${name}" has no tag/serial/MAC — matched by device name on re-import only.`);
+  }
+  if(tag&&!byTag&&tagWasEverUsed(tag,everUsed))warnings.push(`Row ${rowNo}: tag ${tag} was used before (retired/deleted) and is reappearing — review before trusting its label history.`);
   // Only fields actually present in the row may change an existing asset:
-  // a partial CSV (tag,make) must not reset type/status/condition/currency.
+  // a partial sheet must not reset type/status/condition/currency.
   const fields:Partial<Asset>={};
-  if(has(r,'type','category')){const t=pick(r,'type','category').toLowerCase().replace(/[\s_]/g,'-');if((ASSET_TYPES as string[]).includes(t))fields.type=t as AssetType;else warnings.push(`Row ${rowNo}: unknown type "${t}" ignored.`)}
-  if(has(r,'make','manufacturer','brand','vendor'))fields.make=pick(r,'make','manufacturer','brand','vendor');
-  if(has(r,'model'))fields.model=pick(r,'model');
+  let explicitStatus=false;
+  if(name)fields.name=name;
+  if(has(r,'type','category','assettype','devicetype')){const raw=pick(r,'type','category','assettype','devicetype');const t=mapAssetType(raw);if(t)fields.type=t;else warnings.push(`Row ${rowNo}: unknown type/category "${raw}" ignored.`)}
+  else{const inferred=inferTypeFromOs(pick(r,'operatingsystem','os','platform'),pick(r,'model','modelname','devicemodel'),name);if(inferred)fields.type=inferred}
+  if(has(r,'make','manufacturer','brand','vendor','manufacturername'))fields.make=pick(r,'make','manufacturer','brand','vendor','manufacturername');
+  else if(preset==='jamf')fields.make='Apple'; // Jamf manages Apple devices only
+  if(has(r,'model','modelname','devicemodel','hardwaremodel'))fields.model=pick(r,'model','modelname','devicemodel','hardwaremodel');
   if(serial&&!junk)fields.serial=serial;
-  if(has(r,'mac','macaddress')){const mac=parseMac(pick(r,'mac','macaddress'));if(mac)fields.mac=mac;else warnings.push(`Row ${rowNo}: MAC "${pick(r,'mac','macaddress')}" not recognised — ignored.`)}
-  if(has(r,'assignee','assignedto','owner','employee','user'))fields.assignee=pick(r,'assignee','assignedto','owner','employee','user');
-  if(has(r,'department','dept'))fields.department=pick(r,'department','dept');
+  if(mac)fields.mac=mac;
+  if(has(r,'assignee','assignedto','owner','employee','realname','user','primaryuser','username','primaryuserupn','userprincipalname','upn','emailaddress','email','assigneduser'))
+   fields.assignee=pick(r,'assignee','assignedto','owner','employee','realname','user','primaryuser','username','primaryuserupn','userprincipalname','upn','emailaddress','email','assigneduser');
+  if(has(r,'department','dept','division'))fields.department=pick(r,'department','dept','division');
   if(has(r,'location','site','office'))fields.location=pick(r,'location','site','office');
-  if(has(r,'status')){const s=pick(r,'status').toLowerCase().replace(/[\s_]/g,'-');if((STATUSES as string[]).includes(s))fields.status=s as Status;else warnings.push(`Row ${rowNo}: unknown status "${s}" ignored.`)}
+  else if(has(r,'building','room'))fields.location=[pick(r,'building'),pick(r,'room')].filter(Boolean).join(' — ');
+  if(has(r,'status','statuslabel')){const raw=pick(r,'status','statuslabel');const s=mapStatus(raw);if(s){fields.status=s;explicitStatus=true}else warnings.push(`Row ${rowNo}: unknown status "${raw}" ignored.`)}
   if(has(r,'condition'))fields.condition=pick(r,'condition').toLowerCase();
-  for(const [keys,field,label] of [[['purchasedate','purchased','buydate'],'purchaseDate','purchase date'],[['warrantyend','warranty','warrantyexpiry'],'warrantyEnd','warranty end'],[['expectedreturn','returndate'],'expectedReturn','expected return']] as const){
+  for(const [keys,field,label] of [[['purchasedate','purchased','buydate'],'purchaseDate','purchase date'],[['warrantyend','warrantyexpiry','warrantyexpires','warrantyexpiration'],'warrantyEnd','warranty end'],[['expectedreturn','returndate','expectedcheckin','checkindate'],'expectedReturn','expected return']] as const){
    if(has(r,...keys)){const raw=pick(r,...keys);const iso=normalizeDate(raw);if(iso)(fields as any)[field]=iso;else warnings.push(`Row ${rowNo}: ${label} "${raw}" is not a YYYY-MM-DD date — ignored (use ISO dates in the sheet).`)}
   }
-  if(has(r,'cost','purchasecost','price')){const raw=pick(r,'cost','purchasecost','price');const neg=/^-|^\(.*\)$/.test(raw.trim());const num=parseFloat(raw.replace(/[^0-9.]/g,''));if(Number.isFinite(num)&&!neg)fields.costMinor=Math.round(num*100);else warnings.push(`Row ${rowNo}: cost "${raw}" not understood — left unchanged/unknown.`)}
+  // Snipe-IT "Warranty" is a month count, not a date. Only convert it when a
+  // purchase date is known; otherwise warranty stays unknown, never invented.
+  if(!fields.warrantyEnd&&has(r,'warrantymonths','warranty')){
+   const raw=pick(r,'warrantymonths','warranty');
+   const asDate=normalizeDate(raw);
+   if(asDate)fields.warrantyEnd=asDate;
+   else if(/^\d{1,3}$/.test(raw.trim())){
+    const months=parseInt(raw,10);
+    const purchase=fields.purchaseDate||target?.purchaseDate||'';
+    if(months>0&&months<=240&&isISODate(purchase))fields.warrantyEnd=addDaysISO(addMonthsISO(purchase,months),-1);
+    else warnings.push(`Row ${rowNo}: warranty "${raw}" looks like a month count but no purchase date is known — warranty left unknown.`);
+   }else warnings.push(`Row ${rowNo}: warranty "${raw}" is not a YYYY-MM-DD date or month count — ignored.`);
+  }
+  if(has(r,'cost','purchasecost','price','purchaseprice')){const raw=pick(r,'cost','purchasecost','price','purchaseprice');const neg=/^-|^\(.*\)$/.test(raw.trim());const num=parseFloat(raw.replace(/[^0-9.]/g,''));if(Number.isFinite(num)&&!neg)fields.costMinor=Math.round(num*100);else warnings.push(`Row ${rowNo}: cost "${raw}" not understood — left unchanged/unknown.`)}
   if(has(r,'currency'))fields.currency=pick(r,'currency').toUpperCase().slice(0,3);
-  if(has(r,'notes','note'))fields.notes=pick(r,'notes','note');
-  const target=byTag||bySerial;
+  if(has(r,'notes','note','comments','comment'))fields.notes=pick(r,'notes','note','comments','comment');
+  const rowSample=isSampleRow(r);
+  const rowSource=pick(r,'source')||presetLabel;
   if(target){
    if(['retired','disposed'].includes(target.status)&&fields.status&&!['retired','disposed'].includes(fields.status))warnings.push(`Row ${rowNo}: ${target.tag} was ${target.status} and reappeared — flagged for review.`);
-   let changed=false;const now=new Date().toISOString();
+   let changed=false;
    for(const[k,v]of Object.entries(fields)){if(v===''||v==null)continue;
      if((target as any)[k]!==v){(target as any)[k]=v;changed=true}}
-   if(target.assignee&&target.status==='in-stock'){target.status='in-use';changed=true}
-   if(changed){target.history.push({at:todayISO(),recordedAt:now,event:'import-update',actor,note:`Updated by CSV import row ${rowNo}`});updated++}
+   if(!explicitStatus&&target.assignee&&target.status==='in-stock'){target.status='in-use';changed=true}
+   // Provenance refreshes on every matched import, even an unchanged one:
+   // "last seen in this source at this time" is itself the fact.
+   target.source=rowSource;target.checkedAt=checkedAt;
+   if(changed){target.history.push({at:todayISO(),recordedAt:checkedAt,event:'import-update',actor,note:`Updated by ${presetLabel} row ${rowNo}`});updated++}
   }else{
-   const a:Asset={id:uid(),tag:tag||nextTag(out),type:fields.type||'other',make:fields.make||'',model:fields.model||'',serial:junk?'':serial,mac:fields.mac||'',assignee:fields.assignee||'',department:fields.department||'',location:fields.location||'',status:fields.status||'in-stock',condition:fields.condition||'good',purchaseDate:fields.purchaseDate||'',costMinor:fields.costMinor??null,currency:fields.currency||'USD',warrantyEnd:fields.warrantyEnd||'',expectedReturn:fields.expectedReturn||'',notes:fields.notes||'',history:[{at:todayISO(),recordedAt:new Date().toISOString(),event:'imported',actor,note:`CSV import row ${rowNo}`}]};
-   if(a.assignee&&a.status==='in-stock')a.status='in-use';
+   const allocated=tag||nextTag(out,everUsed);
+   const a:Asset={id:uid(),tag:allocated,name:fields.name||'',type:fields.type||'other',make:fields.make||'',model:fields.model||'',serial:junk?'':serial,mac:fields.mac||'',assignee:fields.assignee||'',department:fields.department||'',location:fields.location||'',status:fields.status||'in-stock',condition:fields.condition||'good',purchaseDate:fields.purchaseDate||'',costMinor:fields.costMinor??null,currency:fields.currency||'USD',warrantyEnd:fields.warrantyEnd||'',expectedReturn:fields.expectedReturn||'',notes:fields.notes||'',sample:rowSample||undefined,source:rowSource,checkedAt,history:[{at:todayISO(),recordedAt:checkedAt,event:'imported',actor,note:`${presetLabel} row ${rowNo}`}]};
+   if(!explicitStatus&&a.assignee&&a.status==='in-stock')a.status='in-use';
    out.push(a);added++;
+   if(!rowSample)everUsed.push(allocated);
   }
  });
- return{assets:out,added,updated,skipped,warnings};
+ return{assets:out,added,updated,skipped,warnings,preset,presetLabel,source:presetLabel,checkedAt,samplesPurged};
 }
 const esc=(v:string)=>{const s=/^\s*[=+\-@\t\r|]/.test(v)?"'"+v:v;return /[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
-export function toCsv(assets:Asset[]){const head=['tag','type','make','model','serial','mac','assignee','department','location','status','condition','purchaseDate','cost','currency','warrantyEnd','expectedReturn','notes'];
- return[head.join(','),...assets.map(a=>[a.tag,a.type,a.make,a.model,a.serial,a.mac,a.assignee,a.department,a.location,a.status,a.condition,a.purchaseDate,a.costMinor==null?'':(a.costMinor/100).toFixed(2),a.currency,a.warrantyEnd,a.expectedReturn,a.notes].map(x=>esc(String(x??''))).join(','))].join('\n')}
+export function toCsv(assets:Asset[]){const head=['tag','name','type','make','model','serial','mac','assignee','department','location','status','condition','purchaseDate','cost','currency','warrantyEnd','expectedReturn','notes','sample','source','checkedAt'];
+ return[head.join(','),...assets.map(a=>[a.tag,a.name||'',a.type,a.make,a.model,a.serial,a.mac,a.assignee,a.department,a.location,a.status,a.condition,a.purchaseDate,a.costMinor==null?'':(a.costMinor/100).toFixed(2),a.currency,a.warrantyEnd,a.expectedReturn,a.notes,a.sample?'SAMPLE':'',a.source||'',a.checkedAt||''].map(x=>esc(String(x??''))).join(','))].join('\n')}
 export function money(minor:number|null,currency:string){if(minor==null||!Number.isFinite(minor))return'unknown';try{return new Intl.NumberFormat(undefined,{style:'currency',currency:currency||'USD'}).format(minor/100)}catch{return (currency||'USD')+' '+(minor/100).toFixed(2)}}
 /** Coerce anything restored/loaded into a safe Asset so a malformed backup cannot crash the register. */
 export function normalizeAsset(raw:any):Asset|null{
  if(!raw||typeof raw!=='object'||typeof raw.tag!=='string'||!raw.tag.trim())return null;
  const s=(v:any)=>typeof v==='string'?v:'';
- return{id:s(raw.id)||uid(),tag:raw.tag.trim(),type:(ASSET_TYPES as string[]).includes(raw.type)?raw.type:'other',make:s(raw.make),model:s(raw.model),serial:s(raw.serial),mac:s(raw.mac),assignee:s(raw.assignee),department:s(raw.department),location:s(raw.location),status:(STATUSES as string[]).includes(raw.status)?raw.status:'in-stock',condition:s(raw.condition)||'good',purchaseDate:normalizeDate(s(raw.purchaseDate)),costMinor:typeof raw.costMinor==='number'&&Number.isFinite(raw.costMinor)&&raw.costMinor>=0?raw.costMinor:null,currency:(s(raw.currency)||'USD').toUpperCase().slice(0,3),warrantyEnd:normalizeDate(s(raw.warrantyEnd)),expectedReturn:normalizeDate(s(raw.expectedReturn)),notes:s(raw.notes),sample:!!raw.sample,history:Array.isArray(raw.history)?raw.history.filter((h:any)=>h&&typeof h==='object').map((h:any)=>({at:s(h.at),recordedAt:s(h.recordedAt),event:s(h.event)||'event',actor:s(h.actor),note:s(h.note)})):[]};
+ const checkedAt=/^\d{4}-\d{2}-\d{2}([T ].*)?$/.test(s(raw.checkedAt))?s(raw.checkedAt):'';
+ return{id:s(raw.id)||uid(),tag:raw.tag.trim(),name:s(raw.name),type:(ASSET_TYPES as string[]).includes(raw.type)?raw.type:'other',make:s(raw.make),model:s(raw.model),serial:s(raw.serial),mac:s(raw.mac),assignee:s(raw.assignee),department:s(raw.department),location:s(raw.location),status:(STATUSES as string[]).includes(raw.status)?raw.status:'in-stock',condition:s(raw.condition)||'good',purchaseDate:normalizeDate(s(raw.purchaseDate)),costMinor:typeof raw.costMinor==='number'&&Number.isFinite(raw.costMinor)&&raw.costMinor>=0?raw.costMinor:null,currency:(s(raw.currency)||'USD').toUpperCase().slice(0,3),warrantyEnd:normalizeDate(s(raw.warrantyEnd)),expectedReturn:normalizeDate(s(raw.expectedReturn)),notes:s(raw.notes),sample:!!raw.sample,source:s(raw.source),checkedAt,history:Array.isArray(raw.history)?raw.history.filter((h:any)=>h&&typeof h==='object').map((h:any)=>({at:s(h.at),recordedAt:s(h.recordedAt),event:s(h.event)||'event',actor:s(h.actor),note:s(h.note)})):[]};
 }
+
+/* ---------- backup export / restore (round-trip, ever-used tags carried) ---------- */
+export interface BackupData{assets:Asset[];settings:Settings;everUsedTags:string[];actor:string;exportedAt:string;skipped:number}
+export function makeBackup(assets:Asset[],settings:Settings,everUsedTags:string[]=[],actor='',now=new Date().toISOString()){
+ return{app:'KitVault',backupVersion:2,exportedAt:now,assets,settings,everUsedTags:collectEverUsedTags(assets,everUsedTags),actor};
+}
+function normalizeSettings(raw:any):Settings{
+ const clamp=(v:any,lo:number,hi:number,fallback:number)=>typeof v==='number'&&Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):fallback;
+ const lifeMonths={...defaultSettings.lifeMonths};
+ if(raw?.lifeMonths&&typeof raw.lifeMonths==='object')for(const k of Object.keys(lifeMonths))lifeMonths[k]=clamp(raw.lifeMonths[k],1,600,lifeMonths[k]);
+ return{currency:(typeof raw?.currency==='string'&&raw.currency?raw.currency:'USD').toUpperCase().replace(/[^A-Z]/g,'').slice(0,3)||'USD',
+  refreshAgeYears:clamp(raw?.refreshAgeYears,1,30,defaultSettings.refreshAgeYears),
+  salvagePct:clamp(raw?.salvagePct,0,100,defaultSettings.salvagePct),lifeMonths};
+}
+/**
+ * Parse a backup (object or JSON text). Duplicate tags keep the first row,
+ * duplicate ids are re-issued, malformed rows are skipped and counted.
+ * Ever-used tags only ever grow: prior ∪ backup ∪ restored asset tags, so a
+ * restore can never resurrect a retired number for reallocation.
+ */
+export function parseBackup(input:unknown,priorEverUsedTags:string[]=[]):BackupData|null{
+ let d:any=input;
+ if(typeof input==='string'){try{d=JSON.parse(input)}catch{return null}}
+ if(!d||typeof d!=='object'||!Array.isArray(d.assets))return null;
+ const assets:Asset[]=[];const seenTags=new Set<string>(),seenIds=new Set<string>();let skipped=0;
+ for(const raw of d.assets){
+  const a=normalizeAsset(raw);
+  if(!a){skipped++;continue}
+  if(seenTags.has(normKey(a.tag))){skipped++;continue}
+  seenTags.add(normKey(a.tag));
+  if(seenIds.has(a.id))a.id=uid();
+  seenIds.add(a.id);
+  assets.push(a);
+ }
+ const backupEverUsed=Array.isArray(d.everUsedTags)?d.everUsedTags.filter((t:any)=>typeof t==='string'):[];
+ return{assets,settings:normalizeSettings(d.settings),everUsedTags:collectEverUsedTags(assets,[...priorEverUsedTags,...backupEverUsed]),
+  actor:typeof d.actor==='string'?d.actor:'',exportedAt:typeof d.exportedAt==='string'?d.exportedAt:'',skipped};
+}
+
+/* ---------- stocktake: scan/enter tags, seen / missing / unexpected ---------- */
+export interface StocktakeUnexpected{raw:string;reason:string;at:string}
+export interface StocktakeSession{id:string;startedAt:string;finishedAt:string;expectedTags:string[];seenTags:string[];unexpected:StocktakeUnexpected[];duplicateScans:number}
+/** Expected = every real asset that should physically exist (not retired/disposed, never a sample). Snapshot at start. */
+export function startStocktake(assets:Asset[],now=new Date().toISOString()):StocktakeSession{
+ return{id:uid(),startedAt:now,finishedAt:'',expectedTags:realAssets(assets).filter(a=>!['retired','disposed'].includes(a.status)).map(a=>a.tag),seenTags:[],unexpected:[],duplicateScans:0};
+}
+export function normalizeStocktakeSession(raw:any):StocktakeSession|null{
+ if(!raw||typeof raw!=='object'||!Array.isArray(raw.expectedTags))return null;
+ const strs=(v:any)=>Array.isArray(v)?v.filter((x:any)=>typeof x==='string'):[];
+ return{id:typeof raw.id==='string'&&raw.id?raw.id:uid(),startedAt:typeof raw.startedAt==='string'?raw.startedAt:'',finishedAt:typeof raw.finishedAt==='string'?raw.finishedAt:'',
+  expectedTags:strs(raw.expectedTags),seenTags:strs(raw.seenTags),
+  unexpected:Array.isArray(raw.unexpected)?raw.unexpected.filter((u:any)=>u&&typeof u==='object').map((u:any)=>({raw:String(u.raw??'').slice(0,200),reason:String(u.reason??''),at:String(u.at??'')})):[],
+  duplicateScans:typeof raw.duplicateScans==='number'&&Number.isFinite(raw.duplicateScans)?Math.max(0,Math.floor(raw.duplicateScans)):0};
+}
+export type ScanOutcome='seen'|'duplicate'|'unexpected'|'empty'|'finished';
+/**
+ * Record one scanned/typed code. Accepts KITVAULT:/KITLEDGER: label payloads,
+ * a bare tag, a serial number, or a MAC. Anything else is unexpected with a
+ * reason — never silently dropped, never treated as found.
+ */
+export function recordStocktakeScan(session:StocktakeSession,assets:Asset[],rawInput:string,now=new Date().toISOString()):{session:StocktakeSession;outcome:ScanOutcome;tag:string;message:string}{
+ const s:StocktakeSession={...session,seenTags:[...session.seenTags],unexpected:[...session.unexpected]};
+ const raw=(rawInput||'').trim().slice(0,500);
+ if(s.finishedAt)return{session:s,outcome:'finished',tag:'',message:'This stocktake is finished — start a new one to scan more.'};
+ if(!raw)return{session:s,outcome:'empty',tag:'',message:'Nothing scanned or typed yet.'};
+ const payloadTag=parseQrPayload(raw);
+ const code=payloadTag||raw;
+ const mac=parseMac(code);
+ const asset=assets.find(a=>normKey(a.tag)===normKey(code))
+  ||assets.find(a=>!isJunkSerial(a.serial)&&normKey(a.serial)===normKey(code))
+  ||(mac?assets.find(a=>a.mac&&normKey(a.mac)===normKey(mac)):undefined);
+ const unexpected=(reason:string)=>{s.unexpected.push({raw:raw.slice(0,200),reason,at:now});return{session:s,outcome:'unexpected' as const,tag:asset?.tag||'',message:`Unexpected: ${reason}`}};
+ if(!asset)return unexpected(`"${code.slice(0,60)}" is not in the register (unknown tag/serial).`);
+ if(asset.sample)return unexpected(`${asset.tag} is a SAMPLE asset — samples are excluded from stocktake.`);
+ if(['retired','disposed'].includes(asset.status))return unexpected(`${asset.tag} is ${asset.status} — it should not be in circulation. Check why it is here.`);
+ if(!s.expectedTags.some(t=>normKey(t)===normKey(asset.tag)))return unexpected(`${asset.tag} is in the register but was not in this stocktake's expected list (added after the start, or status changed).`);
+ if(s.seenTags.some(t=>normKey(t)===normKey(asset.tag))){s.duplicateScans++;return{session:s,outcome:'duplicate',tag:asset.tag,message:`${asset.tag} already counted in this stocktake (duplicate scan ignored).`}}
+ s.seenTags.push(asset.tag);
+ return{session:s,outcome:'seen',tag:asset.tag,message:`Seen: ${asset.tag} ${[asset.make,asset.model].filter(Boolean).join(' ')}${asset.assignee?' — with '+asset.assignee:''}.`};
+}
+export function stocktakeSummary(session:StocktakeSession,assets:Asset[]){
+ const byTag=new Map(assets.map(a=>[normKey(a.tag),a]));
+ const seen=session.seenTags.map(t=>byTag.get(normKey(t))).filter(Boolean)as Asset[];
+ const seenKeys=new Set(session.seenTags.map(normKey));
+ const missing=session.expectedTags.filter(t=>!seenKeys.has(normKey(t))).map(t=>byTag.get(normKey(t))).filter(Boolean)as Asset[];
+ const expected=session.expectedTags.length;
+ return{expected,seen,missing,unexpected:session.unexpected,duplicateScans:session.duplicateScans,
+  // No expected assets = nothing verified, never "100% complete".
+  pctSeen:expected?Math.round(seen.length/expected*100):null,
+  complete:expected>0&&missing.length===0&&session.unexpected.length===0};
+}
+/**
+ * Finish: stamp provenance + history on seen assets, history-only on missing
+ * ones. Missing means "not seen" — status is NOT changed to lost; a human
+ * decides that after checking. Idempotent: finishing twice changes nothing.
+ */
+export function finishStocktake(session:StocktakeSession,assets:Asset[],actor='stocktake',now=new Date().toISOString()){
+ if(session.finishedAt)return{session,assets};
+ const finished={...session,finishedAt:now};
+ const sum=stocktakeSummary(finished,assets);
+ const seenKeys=new Set(sum.seen.map(a=>normKey(a.tag))),missingKeys=new Set(sum.missing.map(a=>normKey(a.tag)));
+ const out=assets.map(a=>{
+  if(seenKeys.has(normKey(a.tag)))return{...a,source:'Stocktake',checkedAt:now,history:[...a.history,{at:todayISO(),recordedAt:now,event:'stocktake-seen',actor,note:`Physically seen in stocktake started ${session.startedAt.slice(0,10)}`}]};
+  if(missingKeys.has(normKey(a.tag)))return{...a,history:[...a.history,{at:todayISO(),recordedAt:now,event:'stocktake-missing',actor,note:'Not seen in stocktake — verify location; status not changed automatically'}]};
+  return a;
+ });
+ return{session:finished,assets:out};
+}
+export function stocktakeCsv(session:StocktakeSession,assets:Asset[]){
+ const sum=stocktakeSummary(session,assets);
+ const head=['tagOrCode','result','asset','serial','assignee','status','location','sample','note','stocktakeStarted','stocktakeFinished'];
+ const rows:string[][]=[];
+ for(const a of sum.seen)rows.push([a.tag,'seen',[a.make,a.model].filter(Boolean).join(' '),a.serial,a.assignee,a.status,a.location,a.sample?'SAMPLE':'','Physically seen',session.startedAt,session.finishedAt]);
+ for(const a of sum.missing)rows.push([a.tag,session.finishedAt?'missing-not-seen':'not-yet-seen',[a.make,a.model].filter(Boolean).join(' '),a.serial,a.assignee,a.status,a.location,a.sample?'SAMPLE':'','Expected but not scanned — verify, not automatically lost',session.startedAt,session.finishedAt]);
+ for(const u of sum.unexpected)rows.push([u.raw,'unexpected','','','','','',u.reason,session.startedAt,session.finishedAt]);
+ return[head.join(','),...rows.map(r=>r.map(x=>esc(String(x??''))).join(','))].join('\n');
+}
+
 /**
  * Labelled samples with dates relative to today, so the demo always shows a
  * live mix: one overdue return, one warranty expiring soon, one expired +
@@ -144,7 +420,7 @@ export function normalizeAsset(raw:any):Asset|null{
  */
 export function samples(today=todayISO()):Asset[]{
  const now=new Date().toISOString();
- const mk=(p:Partial<Asset>):Asset=>({id:uid(),tag:'',type:'laptop',make:'',model:'',serial:'',mac:'',assignee:'',department:'',location:'HQ — Floor 2',status:'in-stock',condition:'good',purchaseDate:'',costMinor:null,currency:'USD',warrantyEnd:'',expectedReturn:'',notes:'Sample data — delete anytime from Vault.',sample:true,history:[{at:today,recordedAt:now,event:'sample',actor:'KitVault',note:'Labelled sample — delete anytime'}],...p});
+ const mk=(p:Partial<Asset>):Asset=>({id:uid(),tag:'',name:'',type:'laptop',make:'',model:'',serial:'',mac:'',assignee:'',department:'',location:'HQ — Floor 2',status:'in-stock',condition:'good',purchaseDate:'',costMinor:null,currency:'USD',warrantyEnd:'',expectedReturn:'',notes:'Sample data — cleared automatically by your first real asset or import.',sample:true,source:'KitVault sample',checkedAt:now,history:[{at:today,recordedAt:now,event:'sample',actor:'KitVault',note:'Labelled sample — delete anytime'}],...p});
  const bought=(monthsAgo:number,warrantyMonths:number)=>{const purchaseDate=addMonthsISO(today,-monthsAgo);return{purchaseDate,warrantyEnd:addDaysISO(addMonthsISO(purchaseDate,warrantyMonths),-1)}};
  return[
   mk({tag:'KIT-0001',make:'Dell',model:'Latitude 5440',serial:'SMPDL5440A',mac:'F8:BC:12:4A:10:01',assignee:'Priya Nair (sample)',department:'Engineering',status:'in-use',costMinor:115000,expectedReturn:addDaysISO(today,180),...bought(14,36)}),

@@ -16,12 +16,12 @@ device and OS build against policy windows.
 ## ⬇ Download
 
 Latest published release is still the pre-rename **v0.1.0** (installers carry
-the PatchLedger name; the FleetPatch v0.2.0 source in this folder is not yet
+the PatchLedger name; the FleetPatch v0.3.0 source in this folder is not yet
 released):
 
-- Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/patchledger-v0.1.0/app-debug.apk)
-- Windows: [PatchLedger_0.1.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/patchledger-v0.1.0/PatchLedger_0.1.0_x64-setup.exe)
-  · [MSI](https://github.com/Adventureronline/SaaS-Apps/releases/download/patchledger-v0.1.0/PatchLedger_0.1.0_x64_en-US.msi)
+- Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/patchledger-v0.3.0/app-debug.apk)
+- Windows: [PatchLedger_0.3.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/patchledger-v0.3.0/PatchLedger_0.3.0_x64-setup.exe)
+  · [MSI](https://github.com/Adventureronline/SaaS-Apps/releases/download/patchledger-v0.3.0/PatchLedger_0.3.0_x64_en-US.msi)
 
 Unsigned installers (free-only): Windows SmartScreen *More info → Run anyway*,
 Android *Install anyway*.
@@ -29,8 +29,16 @@ Android *Install anyway*.
 ## What it does
 
 - **Compliance engine** — every device is explicitly compliant, due-soon,
-  overdue, reboot-pending, stale (no check-in), OS end-of-life, exempt, or
-  unknown, with a plain-English "why" per device. Missing data is unknown,
+  at-risk, overdue, reboot-pending, stale (no check-in), OS end-of-life,
+  exempt, or unknown, with a plain-English "why" per device. **Pending
+  updates move the verdict** (v0.3.0): 1–3 pending with no high/critical =
+  due-soon; 4+ pending or any high-severity pending = **at-risk** (not
+  counted within policy); 10+ pending, any critical pending, or 3+ high =
+  overdue/noncompliant — a machine patched yesterday with 12 updates
+  pending is not compliant. Thresholds are configurable in Waves. Unknown
+  pending count grades **unknown**, never compliant (negative/garbage
+  counts import as unknown, not 0); a known backlog grades even when the
+  last-patch date is missing. Missing data is unknown,
   never assumed compliant; stale/unknown stay in the denominator; exempt is
   separate and excluded from eligible; reboot-pending past grace and EOL OS
   are not compliant. A device whose OS lifecycle was never checked, whose
@@ -53,24 +61,44 @@ Android *Install anyway*.
   `docs/live-os-proof.txt`, re-runnable via `node scripts/os-proof.mjs`).
   Edition text, build-only exports ("10.0.26100"), codenames and Android API
   levels all map; unmatched versions stay EOL-unknown, never guessed.
-- **Import** — device CSV from Intune/Jamf/spreadsheet, tolerant headers,
+- **Import presets** — header signatures auto-detect **Microsoft Intune**
+  device compliance (DeviceName, PrimaryUserUPN, Compliance, OSVersion,
+  LastCheckIn), **Jamf Pro** inventory (ComputerName, Username,
+  OperatingSystemVersion, LastInventoryUpdate, AvailableSoftwareUpdates)
+  and **WSUS** computer status (ComputerName, NeededCount + FailedCount =
+  pending, LastStatusReport, PendingReboot), plus generic/Kandji/
+  spreadsheet CSV; optional PendingCritical/PendingHigh severity columns.
+  Every record carries provenance (source system + checked-at), shown on
+  the card, in exports and in the auditor report. Re-importing the same
+  file updates in place — never double-counts.
+- **Import** — device CSV from Intune/Jamf/WSUS/spreadsheet, tolerant headers,
   comma/semicolon/tab delimiters, BOM-safe, preview-before-apply, dedupe by
   hostname + serial. Versions folded into the OS column ("Windows 11 24H2")
   are recovered, placeholder serials (N/A, unknown) are cleared, invalid
   calendar dates are rejected, and blank fields in an update keep the
   existing value instead of wiping it. Import timestamp/source recorded; a
-  compliance snapshot (with the policy at that moment) is stored on import
-  and on demand for trend.
+  dated compliance snapshot (with the policy at that moment) is stored
+  automatically on every import and manually on demand; the trend line
+  plots real snapshots only — sample and empty-fleet snapshots are kept,
+  labelled, and excluded (empty fleet % is "—", never 0/100).
 - **Waves** — pilot/broad/critical rings, wave dates, freeze windows
   (chasing pauses, counting doesn't).
-- **Outputs** — chase list CSV sorted worst-first (formula-injection
-  neutralized, incl. leading-space tricks), printable auditor report stating
-  policy snapshot + data source + denominator rules, JSON backup/restore,
-  overdue alerts (Android local notifications).
+- **Outputs** — chase list CSV sorted worst-first plus a **per-owner chase
+  list** (CSV and plain text, grouped by owner with device + reason, for
+  pasting into a ticket/email), all formula-injection neutralized incl.
+  leading-space tricks; printable auditor report stating policy snapshot +
+  data source + denominator rules; JSON backup/restore (whitelisted fields
+  only — injected keys/secrets in a backup file are dropped on restore;
+  devices, policy, snapshots and provenance round-trip, duplicates
+  collapse); overdue/at-risk alerts (Android local notifications).
 - **Onboarding + samples** — empty state walks through import → policy →
   chase/prove; the sample fleet is 18 fictional machines (realistic owners,
   locations, serials; current OS cycles plus genuinely EOL ones) with all
   dates relative to today, so its state mix is identical whenever loaded.
+  Samples never mix with real data: the first real import or added device
+  auto-clears them, and if a restored backup contains both, samples are
+  excluded from every total, score, trend and export (sample-only exports
+  carry a SAMPLE label).
 
 ## Honest limits
 
@@ -107,7 +135,7 @@ src/App.tsx (Flight Line board / Fleet / Waves / Import / Vault)
   -> live lookup  endoflife.date API (public, CORS-open, no key) for
                   Windows/macOS/Ubuntu/Android/iOS support cycles;
                   unmatched versions stay EOL-unknown
-  -> local storage `fleetpatch-v1` (legacy `patchledger-v1` migrated once)
+  -> local storage `fleetpatch-v1` (legacy `patchledger-v0.3.0` migrated once)
      + Capacitor local notifications (Android); Android/Tauri identity
      `com.adventurer.fleetpatch`, Rust lib `fleetpatch_lib`
 ```

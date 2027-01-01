@@ -63,3 +63,6 @@ button:focus-visible,.filebtn:focus-visible,input:focus-visible,select:focus-vis
 .seatmap.dense .legend .seat{width:14px;height:14px}
 .totals b{overflow-wrap:anywhere}
 @media(max-width:640px){.totals b{font-size:15.5px;letter-spacing:-.4px}.card h3{font-size:19px}}
+.seat.unknown{border:1px solid var(--warn);color:var(--warn);background:rgba(255,196,107,.12)}
+.legend .seat.unknown{width:14px;height:14px}
+textarea:focus-visible{outline:3px solid var(--gold2);outline-offset:2px}

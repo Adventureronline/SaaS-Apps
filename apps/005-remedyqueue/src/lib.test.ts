@@ -161,3 +161,182 @@ describe('audit fixes', () => {
     expect(smp('2027-12-24').filter(x => isOverdue(x, DEFAULT_SLA, '2027-12-24')).length).toBe(overdue.length);
   });
 });
+
+import { applyIntel, bulkRefreshPlan, detectScannerFormat, effectiveStatus, emptyIntel, findingsFromImport, findingsFromScannerJson, mergeRealFindings, parseBackup, queueStats, riskAcceptanceState, safeUrl, serializeBackup } from './lib';
+describe('advance v0.3.0 scanner import', () => {
+  const trivy = JSON.stringify({ Results: [{ Target: 'app-image:latest', Vulnerabilities: [
+    { VulnerabilityID: 'CVE-2021-44228', PkgName: 'log4j-core', InstalledVersion: '2.14.1', FixedVersion: '2.17.1', Severity: 'CRITICAL', Title: 'Log4Shell', PrimaryURL: 'https://avd.aquasec.com/nvd/cve-2021-44228', CVSS: { nvd: { V3Score: 10 } }, apiKey: 'SECRET-TOKEN-123' },
+    { VulnerabilityID: 'CVE-2023-44487', PkgName: 'nghttp2', InstalledVersion: '1.0', Severity: 'HIGH', Title: 'Rapid Reset', PrimaryURL: 'javascript:alert(1)' },
+    null, { Severity: 'LOW' },
+  ] }] });
+  it('Trivy: package/versions/CVSS extracted, bad rows counted, unsafe link dropped, no secret leakage', () => {
+    const r = findingsFromImport(trivy, [], '2027-01-01');
+    expect(r.format).toBe('trivy'); expect(r.rows.length).toBe(2); expect(r.skipped.length).toBe(2);
+    expect(r.rows[0]).toMatchObject({ cve: 'CVE-2021-44228', asset: 'app-image:latest', package: 'log4j-core', installedVersion: '2.14.1', fixedVersion: '2.17.1', cvss: 10, scannerSeverity: 'critical' });
+    expect(r.rows[0].fix).toContain('2.17.1');
+    expect(r.rows[1].cvss).toBeNull(); // severity word never invents CVSS
+    expect(r.rows[1].evidence).toBe('');
+    expect(r.warnings.join(' ')).toContain('unsafe');
+    expect(JSON.stringify(r.rows)).not.toContain('SECRET-TOKEN-123');
+    expect(findingsToCsv(r.rows, DEFAULT_SLA)).not.toContain('SECRET');
+  });
+  it('re-import dedupes by CVE+asset+package; different package is a different finding', () => {
+    const first = findingsFromScannerJson(trivy, [], '2027-01-01').rows;
+    expect(findingsFromScannerJson(trivy, first, '2027-01-02').rows.length).toBe(0);
+    const otherPkg = JSON.stringify({ Results: [{ Target: 'app-image:latest', Vulnerabilities: [
+      { VulnerabilityID: 'CVE-2021-44228', PkgName: 'other-log4j', Severity: 'CRITICAL' }] }] });
+    expect(findingsFromScannerJson(otherPkg, first, '2027-01-02').rows.length).toBe(1);
+    // inverse: CSV row without package still dedupes against scanner row
+    const csv = 'CVE,Host\nCVE-2021-44228,app-image:latest';
+    expect(findingsFromCsv(csv, first, '2027-01-02').rows.length).toBe(0);
+  });
+  it('Grype: GHSA alias resolves to CVE, fix versions, cvss metrics', () => {
+    const grype = JSON.stringify({ source: { target: { userInput: 'myimage:1' } }, matches: [
+      { vulnerability: { id: 'GHSA-jfh8-c2jp-5v3q', severity: 'Critical', description: 'Log4Shell', cvss: [{ version: '3.1', metrics: { baseScore: 10 } }], fix: { versions: ['2.17.1'], state: 'fixed' }, urls: ['https://example.com/x'] },
+        artifact: { name: 'log4j-core', version: '2.14.1' },
+        relatedVulnerabilities: [{ id: 'CVE-2021-44228' }] },
+      { nope: true },
+    ] });
+    const r = findingsFromImport(grype, [], '2027-01-01');
+    expect(r.format).toBe('grype'); expect(r.rows.length).toBe(1); expect(r.skipped.length).toBe(1);
+    expect(r.rows[0]).toMatchObject({ cve: 'CVE-2021-44228', asset: 'myimage:1', package: 'log4j-core', fixedVersion: '2.17.1', cvss: 10 });
+  });
+  it('Snyk: identifiers CVE, cvssScore, fixedIn; project array shape', () => {
+    const snyk = JSON.stringify([{ projectName: 'web-app', vulnerabilities: [
+      { id: 'SNYK-JAVA-1', title: 'RCE', packageName: 'log4j-core', version: '2.14.1', fixedIn: ['2.17.1'], severity: 'critical', cvssScore: 10, identifiers: { CVE: ['CVE-2021-44228'] } },
+      { id: 'SNYK-JS-2', title: 'Prototype pollution', packageName: 'lodash', version: '4.17.20', severity: 'high', identifiers: { CVE: [] } },
+    ] }]);
+    const r = findingsFromImport(snyk, [], '2027-01-01');
+    expect(r.format).toBe('snyk'); expect(r.rows.length).toBe(2);
+    expect(r.rows[0]).toMatchObject({ cve: 'CVE-2021-44228', asset: 'web-app', package: 'log4j-core' });
+    expect(r.rows[1].cve).toBe(''); expect(r.rows[1].history[0].what).toContain('SNYK-JS-2');
+    expect(r.rows[1].cvss).toBeNull();
+  });
+  it('SARIF: rules metadata, security-severity, level fallback, asset uri', () => {
+    const sarif = JSON.stringify({ runs: [{ tool: { driver: { name: 'CodeQL', rules: [
+      { id: 'CVE-2024-6387', shortDescription: { text: 'sshd race' }, properties: { 'security-severity': '8.1' }, helpUri: 'https://user:pass@example.com/help' },
+      { id: 'js/xss', shortDescription: { text: 'XSS' } },
+    ] } }, results: [
+      { ruleId: 'CVE-2024-6387', level: 'error', message: { text: 'regreSSHion' }, locations: [{ physicalLocation: { artifactLocation: { uri: 'src/sshd.c' } } }] },
+      { ruleId: 'js/xss', level: 'warning', message: { text: 'Reflected XSS' }, locations: [{ physicalLocation: { artifactLocation: { uri: 'src/app.js' } } }] },
+      'garbage',
+    ] }] });
+    const r = findingsFromImport(sarif, [], '2027-01-01');
+    expect(r.format).toBe('sarif'); expect(r.rows.length).toBe(2); expect(r.skipped.length).toBe(1);
+    expect(r.rows[0]).toMatchObject({ cve: 'CVE-2024-6387', asset: 'src/sshd.c', cvss: 8.1 });
+    expect(r.rows[0].evidence).not.toContain('pass'); // credentials stripped
+    expect(r.rows[1].cvss).toBeNull(); expect(r.rows[1].scannerSeverity).toBe('medium');
+  });
+  it('unknown JSON / broken JSON / CSV dispatch', () => {
+    expect(findingsFromImport('{"hello":1}', [], '2027-01-01').format).toBe('unknown');
+    expect(findingsFromImport('{broken', [], '2027-01-01').rows.length).toBe(0);
+    expect(findingsFromImport('CVE,Host\nCVE-2021-44228,web', [], '2027-01-01').format).toBe('csv');
+    expect(detectScannerFormat({ runs: [] })).toBe('sarif');
+  });
+  it('safeUrl rejects unsafe schemes, strips credentials', () => {
+    expect(safeUrl('javascript:alert(1)')).toBe('');
+    expect(safeUrl('data:text/html,x')).toBe('');
+    expect(safeUrl('https://u:p@example.com/a')).toBe('https://example.com/a');
+  });
+});
+describe('advance v0.3.0 unknown floors + risk acceptance', () => {
+  it('unknown CVSS/EPSS never sinks to P4; known-low still can', () => {
+    const unknown = base({ cvss: null, epss: null, exposure: 'isolated' });
+    expect(priority(unknown, DEFAULT_SLA, '2027-01-01').band).toBe('P3');
+    const knownLow = base({ cvss: 2, epss: 0.0001, exposure: 'isolated' });
+    expect(priority(knownLow, DEFAULT_SLA, '2027-01-01').band).toBe('P4');
+    const critWord = base({ cvss: null, epss: null, scannerSeverity: 'critical', exposure: 'isolated' });
+    expect(priority(critWord, DEFAULT_SLA, '2027-01-01').band).toBe('P2');
+    const critNoEpss = base({ cvss: 9.8, epss: null, exposure: 'isolated' });
+    expect(priority(critNoEpss, DEFAULT_SLA, '2027-01-01').band).toBe('P2');
+    // inverse: once scored low with known EPSS, the floor lifts
+    expect(priority({ ...unknown, cvss: 1, epss: 0.0001 }, DEFAULT_SLA, '2027-01-01').band).toBe('P4');
+  });
+  it('expired acceptance reopens; active stays closed; no-expiry flagged open', () => {
+    const acc = base({ status: 'risk-accepted', riskAcceptedUntil: '2027-01-10' });
+    expect(riskAcceptanceState(acc, '2027-01-10')).toBe('active');
+    expect(riskAcceptanceState(acc, '2027-01-11')).toBe('expired');
+    expect(effectiveStatus(acc, '2027-01-11')).toBe('triaged');
+    expect(isOverdue({ ...acc, discovered: '2026-12-01' }, DEFAULT_SLA, '2027-01-11')).toBe(true);
+    const noExp = base({ status: 'risk-accepted' });
+    expect(riskAcceptanceState(noExp, '2027-01-01')).toBe('no-expiry');
+    expect(queueStats([noExp], DEFAULT_SLA, '2027-01-01').open).toBe(1);
+    // inverse: extending expiry closes it again
+    expect(effectiveStatus({ ...acc, riskAcceptedUntil: '2027-06-01' }, '2027-01-11')).toBe('risk-accepted');
+  });
+});
+describe('advance v0.3.0 sample purge, stats, backup, bulk intel', () => {
+  it('first real import clears samples; sample import does not', () => {
+    const smp = samples('2027-01-01');
+    const real = base({ id: 'r1' });
+    const merged = mergeRealFindings(smp, [real]);
+    expect(merged.some(f => f.sample)).toBe(false); expect(merged.length).toBe(1);
+    expect(mergeRealFindings([real], smp).length).toBe(smp.length + 1);
+  });
+  it('stats exclude samples entirely; empty real queue SLA is unknown not 100%', () => {
+    const st = queueStats(samples('2027-01-01'), DEFAULT_SLA, '2027-01-01');
+    expect(st).toMatchObject({ realCount: 0, open: 0, overdue: 0, slaPct: null });
+    expect(st.sampleCount).toBeGreaterThan(10);
+  });
+  it('backup round-trip preserves new fields, drops secrets and malformed rows', () => {
+    const f = base({ package: 'log4j-core', installedVersion: '2.14.1', fixedVersion: '2.17.1',
+      status: 'risk-accepted', riskAcceptedUntil: '2027-03-01', scannerSeverity: 'critical',
+      intelSource: 'NVD + FIRST EPSS', intelCheckedAt: '2027-01-01' });
+    const text = serializeBackup({ findings: [f], sla: DEFAULT_SLA, kevChecked: '', kevFetched: '', kevIds: [], kevSource: '', kevEntries: {} }, '2027-01-01');
+    const back = parseBackup(text)!;
+    expect(back.dropped).toBe(0);
+    expect(back.state.findings[0]).toMatchObject({ package: 'log4j-core', riskAcceptedUntil: '2027-03-01', intelCheckedAt: '2027-01-01' });
+    const hostile = JSON.stringify({ findings: [{ ...f, apiKey: 'SECRET-9', token: 'SECRET-9' }, { id: 5 }, f], sla: { critical: 3 } });
+    const parsed = parseBackup(hostile)!;
+    expect(parsed.dropped).toBe(2); // malformed + duplicate id
+    expect(JSON.stringify(parsed.state)).not.toContain('SECRET-9');
+    expect(parsed.state.sla.critical).toBe(3);
+    expect(parseBackup('not json')).toBeNull();
+    expect(parseBackup('{"findings":"x"}')).toBeNull();
+  });
+  it('CSV round-trip keeps package/versions/expiry/provenance', () => {
+    const f = base({ package: 'log4j-core', installedVersion: '2.14.1', fixedVersion: '2.17.1',
+      status: 'risk-accepted', riskAcceptedUntil: '2027-03-01', scannerSeverity: 'critical',
+      intelSource: 'NVD', intelCheckedAt: '2027-01-01' });
+    const back = findingsFromCsv(findingsToCsv([f], DEFAULT_SLA), [], '2027-01-02');
+    expect(back.rows[0]).toMatchObject({ package: 'log4j-core', installedVersion: '2.14.1',
+      fixedVersion: '2.17.1', riskAcceptedUntil: '2027-03-01', scannerSeverity: 'critical', intelCheckedAt: '2027-01-01' });
+  });
+  it('bulk plan: real unique CVEs only, capped with remaining count', () => {
+    const fs = [base({ id: '1' }), base({ id: '2', asset: 'b' }), base({ id: '3', cve: 'CVE-2024-6387' }),
+      base({ id: '4', sample: true, cve: 'CVE-2020-0001' }), base({ id: '5', cve: '' })];
+    expect(bulkRefreshPlan(fs)).toEqual({ cves: ['CVE-2021-44228', 'CVE-2024-6387'], remaining: 0 });
+    expect(bulkRefreshPlan(fs, 1)).toEqual({ cves: ['CVE-2021-44228'], remaining: 1 });
+  });
+  it('applyIntel: unknown never overwrites known; wrong CVE/sample untouched; provenance set', () => {
+    const f = base({ cvss: 10, epss: 0.5, kev: true });
+    expect(applyIntel(f, emptyIntel('CVE-2021-44228'), '2027-01-01')).toBeNull();
+    const intel = { ...emptyIntel('CVE-2021-44228'), epss: 0.99, kev: null, sources: ['FIRST EPSS'] };
+    const out = applyIntel(f, intel, '2027-01-01')!;
+    expect(out.cvss).toBe(10); expect(out.epss).toBe(0.99); expect(out.kev).toBe(true);
+    expect(out.intelSource).toBe('FIRST EPSS'); expect(out.intelCheckedAt).toBe('2027-01-01');
+    expect(applyIntel(f, { ...intel, cve: 'CVE-2024-6387' })).toBeNull();
+    expect(applyIntel({ ...f, sample: true }, intel)).toBeNull();
+  });
+});
+describe('advance v0.3.0 finish: CSV severity floor + mixed-sample purge', () => {
+  it('CSV critical severity word stored, floors unknown-CVSS band at P2, dated source', () => {
+    const csv = 'CVE,Host,Severity\nCVE-2024-6387,bastion,critical\nCVE-2020-0001,box,moderate';
+    const { rows } = findingsFromCsv(csv, [], '2027-01-01');
+    expect(rows[0]).toMatchObject({ cvss: null, scannerSeverity: 'critical', source: 'CSV import 2027-01-01' });
+    expect(priority(rows[0], DEFAULT_SLA, '2027-01-01').band).toBe('P2');
+    expect(rows[1].scannerSeverity).toBe('medium');
+  });
+  it('samples riding along in a real import are purged too', () => {
+    const smp = samples('2027-01-01');
+    const merged = mergeRealFindings([], [base({ id: 'r1' }), smp[0]]);
+    expect(merged.length).toBe(1); expect(merged[0].sample).toBeFalsy();
+  });
+  it('hostile CSV: oversized fields capped', () => {
+    const csv = 'CVE,Host,Title,Owner\nCVE-2021-44228,' + 'a'.repeat(5000) + ',' + 't'.repeat(5000) + ',' + 'o'.repeat(5000);
+    const { rows } = findingsFromCsv(csv, [], '2027-01-01');
+    expect(rows[0].asset.length).toBeLessThanOrEqual(300);
+    expect(rows[0].title.length).toBeLessThanOrEqual(500);
+    expect(rows[0].owner.length).toBeLessThanOrEqual(200);
+  });
+});

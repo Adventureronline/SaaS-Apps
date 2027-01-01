@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { DEFAULT_POLICY, verdict, fleetStats, matchEol, cycleCandidates, parseCsv, previewImport, chaseCsv, makeSnapshot, samples, resolveEol, productFor, pickStoredState, normDate, rowToDevice, templateCsv, DAY, type Device, type EolLookup } from './lib';
+import { DEFAULT_POLICY, verdict, fleetStats, matchEol, cycleCandidates, parseCsv, previewImport, chaseCsv, makeSnapshot, samples, resolveEol, productFor, pickStoredState, normDate, rowToDevice, templateCsv, DAY, detectPreset, mergeImport, clearSamplesIfReal, effectiveDevices, trendSnapshots, ownerChaseCsv, ownerChaseText, serializeBackup, parseBackup, pendingAssessment, type Device, type EolLookup } from './lib';
 
 const NOW = Date.parse('2026-12-25T12:00:00Z');
 const d = (days: number) => new Date(NOW - days * DAY).toISOString().slice(0, 10);
@@ -168,7 +168,7 @@ describe('CSV robustness', () => {
   });
   it('boolean spellings and negative pending', () => {
     const d1 = rowToDevice({ hostname: 'LT-3', rebootpending: 'Pending reboot', pendingupdates: '-4' })!;
-    expect(d1.rebootPending).toBe(true); expect(d1.pending).toBe(0);
+    expect(d1.rebootPending).toBe(true); expect(d1.pending).toBeNull(); // negative = unknown, never a flattering 0
   });
   it('template dates are relative to today', () => {
     const t = templateCsv(NOW);
@@ -213,5 +213,160 @@ describe('live EOL mapping audit (Dec 2026 cycles)', () => {
     expect(cycleCandidates('ubuntu', 'Noble Numbat')).toEqual(['24.04']);
     expect(cycleCandidates('android', 'API 35')).toEqual(['15']);
     expect(cycleCandidates('android', '15.0')).toEqual(['15']);
+  });
+});
+
+describe('advance v0.3: pending updates move the verdict', () => {
+  it('recently patched + 12 pending is NOT compliant', () => {
+    const v = verdict(dev({ lastPatch: d(1), pending: 12 }), P, NOW, OK);
+    expect(v.state).toBe('overdue'); expect(v.why).toContain('12 update(s) pending');
+  });
+  it('thresholds: 1-3 due-soon, 4-9 at-risk, 10+ overdue; at-risk not in numerator', () => {
+    expect(verdict(dev({ pending: 1 }), P, NOW, OK).state).toBe('due-soon');
+    expect(verdict(dev({ pending: 3 }), P, NOW, OK).state).toBe('due-soon');
+    expect(verdict(dev({ pending: 4 }), P, NOW, OK).state).toBe('at-risk');
+    expect(verdict(dev({ pending: 9 }), P, NOW, OK).state).toBe('at-risk');
+    expect(verdict(dev({ pending: 10 }), P, NOW, OK).state).toBe('overdue');
+    const fleet = [dev({}), dev({ pending: 5 })];
+    const st = fleetStats(fleet, P, NOW, okMap(fleet));
+    expect(st.compliant).toBe(1); expect(st.eligible).toBe(2); expect(st.pct).toBe(50);
+    expect(st.counts['at-risk']).toBe(1);
+  });
+  it('severity: any critical or 3+ high = overdue, any high = at-risk', () => {
+    expect(verdict(dev({ pending: 1, pendingCritical: 1 }), P, NOW, OK).state).toBe('overdue');
+    expect(verdict(dev({ pending: 3, pendingHigh: 3 }), P, NOW, OK).state).toBe('overdue');
+    expect(verdict(dev({ pending: 2, pendingHigh: 1 }), P, NOW, OK).state).toBe('at-risk');
+    // inconsistent severity above total trusts the larger number
+    expect(pendingAssessment(dev({ pending: 1, pendingCritical: 2 }), P).total).toBe(2);
+  });
+  it('unknown pending = unknown verdict, never compliant; known backlog beats missing patch date', () => {
+    expect(verdict(dev({ pending: null }), P, NOW, OK).state).toBe('unknown');
+    expect(verdict(dev({ pending: null, lastPatch: d(40) }), P, NOW, OK).state).toBe('overdue');
+    expect(verdict(dev({ pending: 12, lastPatch: '' }), P, NOW, OK).state).toBe('overdue');
+    expect(verdict(dev({ pending: 5, lastPatch: '' }), P, NOW, OK).state).toBe('at-risk');
+    expect(verdict(dev({ pending: 0, lastPatch: '' }), P, NOW, OK).state).toBe('unknown');
+  });
+  it('thresholds are policy-configurable', () => {
+    const lax = { ...P, pendingAtRisk: 20, pendingOverdue: 50 };
+    expect(verdict(dev({ pending: 12 }), lax, NOW, OK).state).toBe('due-soon');
+  });
+});
+
+describe('advance v0.3: sample never mixes with real', () => {
+  it('stats/worst/chase exclude samples once a real device exists', () => {
+    const mixed = [...samples(NOW), dev({ hostname: 'REAL-1' })];
+    const st = fleetStats(mixed, P, NOW, okMap(mixed));
+    expect(st.total).toBe(1); expect(st.pct).toBe(100); expect(st.sampleOnly).toBe(false);
+    expect(st.sampleCount).toBe(18);
+    const chase = chaseCsv([...samples(NOW), dev({ hostname: 'REAL-2', lastPatch: d(40) })], P, NOW, okMap(mixed));
+    expect(chase).toContain('REAL-2'); expect(chase).not.toContain('LT-ENG-014');
+  });
+  it('sample-only fleet grades but is labelled; first real import/add clears samples', () => {
+    const only = samples(NOW);
+    expect(fleetStats(only, P, NOW, okMap(only)).sampleOnly).toBe(true);
+    expect(chaseCsv(only, P, NOW, okMap(only))).toContain('SAMPLE');
+    expect(clearSamplesIfReal([...only, dev({})]).every(x => !x.sample)).toBe(true);
+    expect(clearSamplesIfReal(only)).toHaveLength(only.length);
+    // import matching a sample hostname adds real, does not update the sample
+    const prev = previewImport(parseCsv('hostname,serial,os,osVersion,lastPatch,lastCheckin,pending\nLT-ENG-014,5CG2410ABC,Windows,11 26H2,' + d(1) + ',' + d(0) + ',0'), only);
+    expect(prev.add).toHaveLength(1); expect(prev.update).toHaveLength(0);
+    const merged = mergeImport(only, prev);
+    expect(merged).toHaveLength(1); expect(merged[0].sample).toBeFalsy();
+  });
+  it('re-import dedupes: same file twice, same fleet size, provenance stamped', () => {
+    const csv = 'hostname,serial,os,osVersion,lastPatch,lastCheckin,pending\nLT-1,ABC,Windows,11 25H2,' + d(2) + ',' + d(0) + ',0';
+    const once = mergeImport([], previewImport(parseCsv(csv), []));
+    const twice = mergeImport(once, previewImport(parseCsv(csv), once));
+    expect(twice).toHaveLength(1);
+    expect(twice[0].source).toContain('Generic'); expect(twice[0].checkedAt).toBeTruthy();
+  });
+});
+
+describe('advance v0.3: Intune / Jamf / WSUS presets', () => {
+  it('detects each header signature', () => {
+    expect(detectPreset(['devicename', 'primaryuserupn', 'compliance', 'osversion', 'lastcheckin'])).toBe('intune');
+    expect(detectPreset(['computername', 'username', 'operatingsystemversion', 'lastinventoryupdate'])).toBe('jamf');
+    expect(detectPreset(['computername', 'operatingsystem', 'neededcount', 'failedcount', 'laststatusreport'])).toBe('wsus');
+    expect(detectPreset(['hostname', 'os'])).toBe('generic');
+  });
+  it('Intune compliance export maps owner/check-in; missing pending stays unknown', () => {
+    const csv = 'DeviceName,SerialNumber,PrimaryUserUPN,Compliance,OS,OSVersion,LastCheckIn\nLT-9,SN9,alice@corp.example,Compliant,Windows,11 25H2,' + d(0);
+    const prev = previewImport(parseCsv(csv), []);
+    expect(prev.preset).toBe('intune');
+    expect(prev.add[0].owner).toBe('alice@corp.example');
+    expect(prev.add[0].pending).toBeNull();
+    expect(prev.add[0].source).toContain('Intune');
+  });
+  it('Jamf inventory maps building/username/inventory date', () => {
+    const csv = 'ComputerName,SerialNumber,Username,Department,Building,OperatingSystem,OperatingSystemVersion,LastInventoryUpdate,AvailableSoftwareUpdates\nMB-9,SN8,bob,Design,HQ,macOS,26,' + d(1) + ',6';
+    const prev = previewImport(parseCsv(csv), []);
+    expect(prev.preset).toBe('jamf');
+    expect(prev.add[0]).toMatchObject({ hostname: 'MB-9', owner: 'bob', location: 'HQ', os: 'macos', pending: 6, lastCheckin: d(1) });
+    expect(verdict({ ...prev.add[0], lastPatch: d(2) }, P, NOW, OK).state).toBe('at-risk');
+  });
+  it('WSUS needed+failed = pending; backlog grades without a patch date', () => {
+    const csv = 'ComputerName,OperatingSystem,LastStatusReport,NeededCount,FailedCount,PendingReboot\nSRV-9,Windows Server 2022,' + d(0) + ',9,3,No';
+    const prev = previewImport(parseCsv(csv), []);
+    expect(prev.preset).toBe('wsus');
+    expect(prev.add[0].pending).toBe(12);
+    expect(prev.add[0].lastCheckin).toBe(d(0));
+    expect(verdict(prev.add[0], P, NOW, OK).state).toBe('overdue');
+  });
+  it('severity columns import; garbage counts are unknown', () => {
+    const d1 = rowToDevice({ hostname: 'LT-7', pendingupdates: 'many', pendingcritical: '-1', pendinghigh: '2' })!;
+    expect(d1.pending).toBeNull(); expect(d1.pendingCritical).toBeNull(); expect(d1.pendingHigh).toBe(2);
+  });
+});
+
+describe('advance v0.3: snapshot trend + owner chase + backup', () => {
+  it('snapshots: sample labelled, empty pct null, trend excludes both', () => {
+    const sampleSnap = makeSnapshot(samples(NOW), P, NOW, okMap(samples(NOW)), 'manual');
+    expect(sampleSnap.sample).toBe(true);
+    const emptySnap = makeSnapshot([], P, NOW, {}, 'manual');
+    expect(emptySnap.pct).toBeNull();
+    const real = [dev({})];
+    const realSnap = makeSnapshot(real, P, NOW, okMap(real), 'import');
+    expect(realSnap.sample).toBe(false); expect(realSnap.pct).toBe(100);
+    expect(trendSnapshots([sampleSnap, emptySnap, realSnap])).toEqual([realSnap]);
+    // mixed fleet snapshot counts real only
+    const mixedSnap = makeSnapshot([...samples(NOW), ...real], P, NOW, okMap([...samples(NOW), ...real]), 'import');
+    expect(mixedSnap.total).toBe(1); expect(mixedSnap.sample).toBe(false);
+  });
+  it('owner chase groups, reasons, formula guard in CSV and text', () => {
+    const fleet = [
+      dev({ hostname: 'A1', owner: '=evil', lastPatch: d(40) }),
+      dev({ hostname: 'A2', owner: '=evil', pending: 6 }),
+      dev({ hostname: 'B1', owner: 'Bea', pending: null }),
+      dev({ hostname: 'OK1', owner: 'Bea' }),
+      dev({ hostname: 'EX1', owner: 'Bea', exempt: true, lastPatch: d(90) }),
+    ];
+    const csv = ownerChaseCsv(fleet, P, NOW, okMap(fleet));
+    expect(csv).toContain("'=evil"); expect(csv).toContain('A1'); expect(csv).toContain('A2');
+    expect(csv).toContain('B1'); expect(csv).not.toContain('OK1'); expect(csv).not.toContain('EX1');
+    const text = ownerChaseText(fleet, P, NOW, okMap(fleet));
+    expect(text).toContain("'=evil (2 devices)"); expect(text).toContain('Bea (1 device)');
+    expect(text).toContain('[overdue]'); expect(text).toContain('[at-risk]'); expect(text).toContain('[unknown]');
+    expect(effectiveDevices(fleet).sampleOnly).toBe(false);
+  });
+  it('backup round-trip: devices/policy/snapshots/provenance; hostile keys dropped', () => {
+    const state = {
+      devices: [{ ...dev({ hostname: 'RT-1', pending: 5, pendingHigh: 1 }), source: 'WSUS computer status report', checkedAt: '2026-12-25T00:00:00Z', apiKey: 'sk-secret' } as Device],
+      policy: { ...P, pendingAtRisk: 3 },
+      snapshots: [(() => { const one = [dev({})]; return makeSnapshot(one, P, NOW, okMap(one), 'import'); })()],
+      eolCache: { windows: { at: '2026-12-25', cycles: [{ cycle: '11-25h2-w', eol: '2027-10-12' }] } },
+      lastImport: '2026-12-25T00:00:00Z',
+    };
+    const text = serializeBackup(state);
+    expect(text).not.toContain('sk-secret');
+    const back = parseBackup(text);
+    expect(back.devices).toHaveLength(1);
+    expect(back.devices[0]).toMatchObject({ hostname: 'RT-1', pending: 5, pendingHigh: 1, source: 'WSUS computer status report' });
+    expect(back.policy.pendingAtRisk).toBe(3);
+    expect(back.snapshots[0].pct).toBe(100);
+    expect(back.eolCache.windows.cycles[0].cycle).toBe('11-25h2-w');
+    expect(() => parseBackup('{"nope":1}')).toThrow();
+    // duplicate rows in a hostile backup collapse
+    const dup = parseBackup(JSON.stringify({ devices: [back.devices[0], back.devices[0]] }));
+    expect(dup.devices).toHaveLength(1);
   });
 });

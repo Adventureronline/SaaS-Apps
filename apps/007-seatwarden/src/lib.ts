@@ -4,8 +4,9 @@
 // fractional paise that display rounding would silently hide or invent.
 export type Currency = 'INR' | 'USD' | 'EUR' | 'GBP';
 export interface Sub { id: string; tool: string; vendor: string; category: string; seatsBought: number; pricePerSeatMinor: number; cycle: 'monthly' | 'annual'; currency: Currency; renewalDate: string; noticeDays: number; owner: string; notes: string; sample?: boolean }
-export interface Assign { id: string; tool: string; person: string; email: string; lastActive: string; status: 'active' | 'left' | 'unknown'; role: string; reclaimed?: string; sample?: boolean }
-export interface Saving { id: string; tool: string; person: string; seats: number; monthlyMinorHome: number; date: string; evidence: string }
+export interface Assign { id: string; tool: string; person: string; email: string; lastActive: string; status: 'active' | 'left' | 'unknown'; role: string; reclaimed?: string; sample?: boolean; source?: string }
+export interface Saving { id: string; tool: string; person: string; seats: number; monthlyMinorHome: number; date: string; evidence: string; sample?: boolean }
+export interface Leaver { id: string; person: string; email: string; leaveDate: string; sample?: boolean }
 export const uid = () => Math.random().toString(36).slice(2, 10);
 export const norm = (s: string) => (s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
@@ -42,12 +43,17 @@ export function parseDate(s: string): string {
     const iso = `${y}-${b.padStart(2, '0')}-${a.padStart(2, '0')}`;
     return isValidISODate(iso) ? iso : '';
   }
-  m = s.match(/^(\d{1,2})[ -]([A-Za-z]{3,9})[ -](\d{4})$/); // 15 Mar 2027
+  m = s.match(/^(\d{1,2})[ -]([A-Za-z]{3,9})[ -](\d{4})/); // 15 Mar 2027 (Google exports may append a time)
   if (m) {
     const mon = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[2].slice(0, 3).toLowerCase());
     if (mon >= 0) { const iso = `${m[3]}-${String(mon + 1).padStart(2, '0')}-${m[1].padStart(2, '0')}`; return isValidISODate(iso) ? iso : ''; }
   }
-  return ''; // never guess via Date.parse (timezone day-shift + locale ambiguity)
+  m = s.match(/^([A-Za-z]{3,9})\.? (\d{1,2}),? (\d{4})/); // Mar 15, 2027 (Google/M365 exports)
+  if (m) {
+    const mon = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[1].slice(0, 3).toLowerCase());
+    if (mon >= 0) { const iso = `${m[3]}-${String(mon + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`; return isValidISODate(iso) ? iso : ''; }
+  }
+  return ''; // never guess via Date.parse (timezone day-shift + locale ambiguity); "Never"/blank stays unknown
 }
 
 // --- Money ---
@@ -95,18 +101,26 @@ export function dedupeAssigns(assigns: Assign[]): Assign[] {
   }
   return [...byKey.values()];
 }
-export interface Recon { sub: Sub; assigned: number; activeUsers: number; ghost: Assign[]; leavers: Assign[]; unused: number; overAssigned: number; reclaimable: number; monthlyWasteMinor: number; monthlySpendMinor: number; renewalIn: number; noticeBy: string; noticePassed: boolean }
+export interface Recon { sub: Sub; assigned: number; activeUsers: number; ghost: Assign[]; leavers: Assign[]; unknown: Assign[]; unused: number; overAssigned: number; reclaimable: number; monthlyWasteMinor: number; monthlySpendMinor: number; renewalIn: number; noticeBy: string; noticePassed: boolean }
 export function reconcile(sub: Sub, assigns: Assign[], thresholdDays: number, today: string): Recon {
   const mine = dedupeAssigns(assigns.filter(a => norm(a.tool) === norm(sub.tool) && !a.reclaimed));
   const leavers = mine.filter(a => a.status === 'left');
-  // Ghost = no trustworthy recent activity: missing/invalid/future last-active
-  // date, or inactive strictly over the threshold (exactly at it is not ghost).
+  // Ghost = KNOWN inactivity strictly over the threshold (exactly at it is
+  // not ghost). Unknown never reads as ghost/unused: a missing, invalid or
+  // future last-active date is "unknown" — not counted in waste/reclaimable
+  // until real evidence arrives. (A known old date is ghost whatever the
+  // employment status column said; a known recent date is active.)
   const ghost = mine.filter(a => {
     if (a.status === 'left') return false;
     const idle = daysBetween(a.lastActive, today);
-    return !Number.isFinite(idle) || idle < 0 || idle > thresholdDays;
+    return Number.isFinite(idle) && idle > thresholdDays;
   });
-  const activeUsers = mine.length - leavers.length - ghost.length;
+  const unknown = mine.filter(a => {
+    if (a.status === 'left') return false;
+    const idle = daysBetween(a.lastActive, today);
+    return !Number.isFinite(idle) || idle < 0;
+  });
+  const activeUsers = mine.length - leavers.length - ghost.length - unknown.length;
   const bought = clampInt(sub.seatsBought);
   const unused = Math.max(0, bought - mine.length);
   const overAssigned = Math.max(0, mine.length - bought);
@@ -116,7 +130,7 @@ export function reconcile(sub: Sub, assigns: Assign[], thresholdDays: number, to
   const per = monthlyPerSeat(sub);
   const renewalOk = isValidISODate(sub.renewalDate);
   const noticeBy = renewalOk ? addDays(sub.renewalDate, -clampInt(sub.noticeDays)) : '';
-  return { sub, assigned: mine.length, activeUsers, ghost, leavers, unused, overAssigned, reclaimable,
+  return { sub, assigned: mine.length, activeUsers, ghost, leavers, unknown, unused, overAssigned, reclaimable,
     monthlyWasteMinor: reclaimable * per, monthlySpendMinor: bought * per,
     renewalIn: renewalOk ? daysBetween(today, sub.renewalDate) : NaN,
     noticeBy, noticePassed: !!noticeBy && daysBetween(today, noticeBy) < 0 };
@@ -128,7 +142,34 @@ export function duplicateCategories(subs: Sub[]): Record<string, string[]> {
   return m;
 }
 export const realizedTotal = (savings: Saving[]) =>
-  savings.reduce((t, s) => t + (Number.isFinite(s.monthlyMinorHome) ? Math.round(s.monthlyMinorHome) * 12 : 0), 0);
+  savings.filter(s => !s.sample).reduce((t, s) => t + (Number.isFinite(s.monthlyMinorHome) ? Math.round(s.monthlyMinorHome) * 12 : 0), 0);
+
+// --- Totals: per-currency always; a converted home total ONLY when every
+// row converts with a real (fetched/manual) rate. No hardcoded rates, and a
+// partial converted sum is never presented as the total. ---
+export interface CurrencyTotal { currency: Currency; spendMinor: number; wasteMinor: number }
+export function totalsByCurrency(recons: Recon[]): CurrencyTotal[] {
+  const m = new Map<Currency, CurrencyTotal>();
+  for (const r of recons) {
+    const t = m.get(r.sub.currency) || { currency: r.sub.currency, spendMinor: 0, wasteMinor: 0 };
+    t.spendMinor += r.monthlySpendMinor; t.wasteMinor += r.monthlyWasteMinor; m.set(r.sub.currency, t);
+  }
+  return [...m.values()].sort((a, b) => a.currency.localeCompare(b.currency));
+}
+export function convertedTotals(recons: Recon[], home: Currency, rates: Record<string, number>):
+  { spendMinor: number; wasteMinor: number } | null {
+  let spendMinor = 0, wasteMinor = 0;
+  for (const r of recons) {
+    const sp = convertMinor(r.monthlySpendMinor, r.sub.currency, home, rates);
+    const wa = convertMinor(r.monthlyWasteMinor, r.sub.currency, home, rates);
+    if (sp === null || wa === null) return null; // FX unknown — caller shows per-currency
+    spendMinor += sp; wasteMinor += wa;
+  }
+  return { spendMinor, wasteMinor };
+}
+// First real data auto-clears SAMPLE rows so sample never mixes into totals.
+export const hasSamples = (subs: Sub[], assigns: Assign[]) => subs.some(s => s.sample) || assigns.some(a => a.sample);
+export const purgeSamples = <T extends { sample?: boolean }>(rows: T[]): T[] => rows.filter(r => !r.sample);
 
 // --- CSV ---
 export function parseCSV(text: string): string[][] {
@@ -229,6 +270,7 @@ export function importSubs(text: string, existing: Sub[]): ImportResult<Sub> {
   return { items, warnings, dupes };
 }
 export function importAssigns(text: string, existing: Assign[]): ImportResult<Assign> {
+  if (detectPreset(parseCSV(text)[0] || [])) return importPresetAssigns(text, existing);
   const rows = parseCSV(text); const warnings: string[] = [];
   if (rows.length < 2) return { items: [], warnings: ['No data rows found.'], dupes: 0 };
   const h = rows[0];
@@ -255,7 +297,7 @@ export function importAssigns(text: string, existing: Assign[]): ImportResult<As
     const eKey = email ? norm(tool) + '|' + norm(email) : '', pKey = norm(tool) + '|' + norm(person);
     const lastRaw = ix.last >= 0 ? (r[ix.last] || '').trim() : '';
     const lastActive = parseDate(lastRaw);
-    if (lastRaw && !lastActive) warnings.push(`${person} (${tool}): last-active "${lastRaw}" not understood — treated as no date (ghost).`);
+    if (lastRaw && !lastActive) warnings.push(`${person} (${tool}): last-active "${lastRaw}" not understood — treated as unknown (not ghost, not waste).`);
     const st = norm(ix.status >= 0 ? (r[ix.status] || '') : '');
     const status: Assign['status'] =
       /left|leaver|departed|terminated|resigned|exited|offboarded|inactive employee/.test(st) ? 'left'
@@ -276,6 +318,239 @@ export function importAssigns(text: string, existing: Assign[]): ImportResult<As
   }
   return { items, warnings, dupes };
 }
+// --- Vendor export presets: Google Workspace / Microsoft 365 / Okta ---
+// These exports carry people + (sometimes) last activity, never price, so
+// they import as assignments only; the billed row (seats × price) is still
+// yours to add. Missing last activity stays unknown — never ghost/waste.
+export type Preset = 'google' | 'm365' | 'okta';
+const compact = (s: string) => norm(s).replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/[^a-z0-9]/g, ''); // Google "First Name [Required]" -> firstname
+export function detectPreset(headers: string[]): Preset | null {
+  const h = new Set((headers || []).map(compact));
+  const has = (...xs: string[]) => xs.some(x => h.has(x));
+  if (h.has('emailaddress') && h.has('firstname') && h.has('lastname') &&
+      has('lastsignin', 'lastsignindate', 'orgunitpath', '2stepverification', 'emailusage', 'totalstorage'))
+    return 'google';
+  if (has('userprincipalname', 'assignedproducts', 'assignedlicenses') ||
+      (h.has('username') && has('licenses', 'licences', 'license', 'licence')) ||
+      (h.has('displayname') && has('licenses', 'licences', 'lastactivitydate')))
+    return 'm365';
+  if ((has('login', 'userlogin', 'oktalogin') && has('application', 'appname', 'app', 'firstname', 'lastlogin', 'status')) ||
+      (has('application', 'appname') && has('user', 'username', 'email') && has('assignmentstatus', 'status', 'lastlogin')))
+    return 'okta';
+  return null;
+}
+export const PRESET_LABEL: Record<Preset, string> = {
+  google: 'Google Workspace user export', m365: 'Microsoft 365 user/license export', okta: 'Okta app assignment/user export' };
+function dedupeCandidates(candidates: Assign[], existing: Assign[]): { items: Assign[]; dupes: number } {
+  const live = existing.filter(a => !a.reclaimed); // reclaimed never blocks a rejoin
+  const eKeys = new Set(live.filter(a => a.email).map(a => norm(a.tool) + '|' + norm(a.email)));
+  const pKeys = new Set(live.map(a => norm(a.tool) + '|' + norm(a.person)));
+  const items: Assign[] = []; let dupes = 0;
+  for (const c of candidates) {
+    const at = items.findIndex(a => norm(a.tool) === norm(c.tool) &&
+      ((c.email && norm(a.email) === norm(c.email)) || norm(a.person) === norm(c.person)));
+    if ((c.email && eKeys.has(norm(c.tool) + '|' + norm(c.email))) || pKeys.has(norm(c.tool) + '|' + norm(c.person)) || at >= 0) {
+      dupes++;
+      if (at >= 0 && c.lastActive && c.lastActive > (items[at].lastActive || ''))
+        items[at] = { ...items[at], lastActive: c.lastActive, status: c.status, email: c.email || items[at].email };
+      continue;
+    }
+    if (c.email) eKeys.add(norm(c.tool) + '|' + norm(c.email));
+    pKeys.add(norm(c.tool) + '|' + norm(c.person));
+    items.push(c);
+  }
+  return { items, dupes };
+}
+export interface PresetResult extends ImportResult<Assign> { preset: Preset | null }
+export function importPresetAssigns(text: string, existing: Assign[], toolOverride = ''): PresetResult {
+  const rows = parseCSV(text); const warnings: string[] = [];
+  if (rows.length < 2) return { items: [], warnings: ['No data rows found.'], dupes: 0, preset: null };
+  const h = rows[0]; const preset = detectPreset(h);
+  if (!preset) return { items: [], warnings: ['No Google Workspace / Microsoft 365 / Okta export headers recognised.'], dupes: 0, preset: null };
+  const col = (...names: string[]) => { const keys = h.map(compact); for (const n of names) { const i = keys.indexOf(n); if (i >= 0) return i; } return -1; };
+  const cell = (r: string[], i: number) => i >= 0 ? (r[i] || '').trim() : '';
+  const ix = {
+    first: col('firstname'), last: col('lastname'),
+    display: col('displayname', 'name', 'user', 'username'),
+    email: col('emailaddress', 'userprincipalname', 'email', 'username', 'login', 'userlogin'),
+    login: col('login', 'userlogin', 'username', 'userprincipalname'),
+    activity: col('lastsignin', 'lastsignindate', 'lastactivitydate', 'lastactivity', 'lastlogin', 'lastlogindate', 'lastactive', 'lastactivedate'),
+    status: col('status', 'assignmentstatus', 'accountstatus'),
+    blocked: col('blockcredential', 'signinblocked', 'accountenabled'),
+    licenses: col('assignedproducts', 'assignedlicenses', 'licenses', 'licences', 'license', 'licence'),
+    app: col('application', 'appname', 'app'),
+    role: col('jobtitle', 'title', 'department', 'orgunitpath'),
+  };
+  const candidates: Assign[] = []; let unknownActivity = 0, skipped = 0;
+  for (const r of rows.slice(1)) {
+    const rawEmail = cell(r, ix.email), login = cell(r, ix.login);
+    const email = rawEmail.includes('@') ? rawEmail : login.includes('@') ? login : '';
+    const person = [cell(r, ix.first), cell(r, ix.last)].filter(Boolean).join(' ') ||
+      (ix.display >= 0 && !cell(r, ix.display).includes('@') ? cell(r, ix.display) : '') || email || login;
+    if (!person) { skipped++; continue; }
+    const lastRaw = cell(r, ix.activity);
+    const lastActive = /^(never|none|n\/a|-)$/i.test(lastRaw) ? '' : parseDate(lastRaw);
+    if (!lastActive) unknownActivity++;
+    const st = norm(cell(r, ix.status));
+    let status: Assign['status'] = 'unknown';
+    if (/left|leaver|departed|terminated|resigned/.test(st)) status = 'left';
+    else if (/^(active|enabled)$/.test(st)) status = 'active';
+    // Suspended/archived/blocked/deprovisioned is NOT proof they left the
+    // company: unknown, surfaced for a human decision, never auto-waste.
+    const blockedRaw = norm(cell(r, ix.blocked));
+    if (/^(true|yes|blocked)$/.test(blockedRaw) || (compact(h[ix.blocked] || '') === 'accountenabled' && /^(false|no)$/.test(blockedRaw)))
+      status = 'unknown';
+    const roleBits = [cell(r, ix.role), st && status === 'unknown' ? `export status: ${cell(r, ix.status)}` : ''].filter(Boolean);
+    const base = { person, email, lastActive, status, role: roleBits.join(' · '), source: PRESET_LABEL[preset] };
+    let tools: string[] = [];
+    if (toolOverride.trim()) tools = [toolOverride.trim()];
+    else if (preset === 'google') tools = ['Google Workspace'];
+    else if (preset === 'okta') tools = [cell(r, ix.app) || 'Okta'];
+    else {
+      tools = cell(r, ix.licenses).split(/[;|]/).map(x => x.trim()).filter(Boolean);
+      if (!tools.length) tools = ['Microsoft 365'];
+    }
+    for (const tool of tools) candidates.push({ id: uid(), tool, ...base });
+  }
+  const { items, dupes } = dedupeCandidates(candidates, existing);
+  warnings.push(`${PRESET_LABEL[preset]} detected — imported as seat assignments (this export has no price; add/keep the billed row with seats × price for money).`);
+  if (unknownActivity) warnings.push(`${unknownActivity} row(s) have no usable last-activity date — counted as unknown, not ghost/waste.`);
+  if (skipped) warnings.push(`${skipped} row(s) skipped: no person/email/login.`);
+  if (dupes) warnings.push(`${dupes} duplicate seat row(s) skipped (re-import dedupes).`);
+  return { items, warnings, dupes, preset };
+}
+
+// --- HR leaver cross-match ---
+export function parseLeavers(text: string, existing: Leaver[] = []): ImportResult<Leaver> {
+  const warnings: string[] = []; const rows = parseCSV(text || '');
+  if (!rows.length) return { items: [], warnings: ['No leaver rows found.'], dupes: 0 };
+  const h = rows[0].map(compact);
+  const hasHeader = h.some(x => ['email', 'emailaddress', 'name', 'person', 'employee', 'leavedate', 'lastday', 'terminationdate', 'exitdate', 'leavingdate'].includes(x));
+  const col = (...names: string[]) => { for (const n of names) { const i = h.indexOf(n); if (i >= 0) return i; } return -1; };
+  const ix = hasHeader ? { email: col('email', 'emailaddress'), person: col('name', 'person', 'employee', 'employeename'),
+    date: col('leavedate', 'lastday', 'terminationdate', 'exitdate', 'leavingdate', 'date') } : { email: -1, person: -1, date: -1 };
+  const seen = new Set(existing.map(l => norm(l.email || l.person)));
+  const items: Leaver[] = []; let dupes = 0, skipped = 0;
+  for (const r of (hasHeader ? rows.slice(1) : rows)) {
+    let email = '', person = '', leaveDate = '';
+    if (hasHeader) {
+      email = ix.email >= 0 ? (r[ix.email] || '').trim() : '';
+      person = ix.person >= 0 ? (r[ix.person] || '').trim() : '';
+      const rawDate = ix.date >= 0 ? (r[ix.date] || '').trim() : '';
+      leaveDate = parseDate(rawDate);
+      if (rawDate && !leaveDate) warnings.push(`Leaver ${email || person}: leave date "${rawDate}" not understood — kept as unknown date.`);
+    } else {
+      // Paste mode: one person per line, cells in any order.
+      for (const c0 of r) {
+        const c = c0.trim(); if (!c) continue;
+        if (!email && /^[^\s@]+@[^\s@]+$/.test(c)) email = c;
+        else if (!leaveDate && parseDate(c)) leaveDate = parseDate(c);
+        else person = person ? `${person} ${c}` : c;
+      }
+      // "asha@co.com 2026-12-01" in a single cell
+      if (!email) { const m = person.match(/[^\s@]+@[^\s@]+/); if (m) { email = m[0]; person = person.replace(m[0], '').trim(); } }
+      if (!leaveDate) { const m = person.match(/\d{4}-\d{2}-\d{2}/); if (m && parseDate(m[0])) { leaveDate = m[0]; person = person.replace(m[0], '').trim(); } }
+    }
+    if (!email && !person) { skipped++; continue; }
+    const key = norm(email || person);
+    if (seen.has(key)) { dupes++; continue; }
+    seen.add(key);
+    items.push({ id: uid(), person, email, leaveDate });
+  }
+  if (skipped) warnings.push(`${skipped} blank/unreadable leaver row(s) skipped.`);
+  if (dupes) warnings.push(`${dupes} duplicate leaver(s) skipped.`);
+  return { items, warnings, dupes };
+}
+export interface LeaverMatch { assign: Assign; leaver: Leaver; tool: string; currency: Currency | null;
+  monthlyMinor: number | null; upcoming: boolean }
+export function matchLeavers(assigns: Assign[], leavers: Leaver[], subs: Sub[], today: string): LeaverMatch[] {
+  const byEmail = new Map(leavers.filter(l => l.email).map(l => [norm(l.email), l]));
+  const byPerson = new Map(leavers.filter(l => l.person).map(l => [norm(l.person), l]));
+  const out: LeaverMatch[] = [];
+  for (const a of dedupeAssigns(assigns.filter(x => !x.reclaimed))) {
+    const leaver = (a.email && byEmail.get(norm(a.email))) || byPerson.get(norm(a.person));
+    if (!leaver) continue; // active employees are never flagged
+    const sub = subs.find(s => norm(s.tool) === norm(a.tool));
+    out.push({ assign: a, leaver, tool: a.tool, currency: sub?.currency ?? null,
+      monthlyMinor: sub ? monthlyPerSeat(sub) : null,
+      upcoming: !!leaver.leaveDate && isValidISODate(leaver.leaveDate) && daysBetween(today, leaver.leaveDate) > 0 });
+  }
+  return out.sort((x, y) => (y.monthlyMinor ?? -1) - (x.monthlyMinor ?? -1));
+}
+
+// --- Renewal .ics (RFC 5545: CRLF, escaping, folding, DTSTAMP, alarms) ---
+const icsEsc = (s: string) => String(s ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;')
+  .replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n');
+function icsFold(line: string): string {
+  const enc = new TextEncoder(); const out: string[] = []; let cur = '';
+  for (const ch of line) {
+    if (enc.encode(cur + ch).length > 73 && cur) { out.push(cur); cur = ' ' + ch; }
+    else cur += ch;
+  }
+  out.push(cur); return out.join('\r\n');
+}
+export function buildRenewalIcs(recons: Recon[], now: Date = new Date()): string {
+  const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//SeatWarden//Renewals//EN', 'CALSCALE:GREGORIAN'];
+  for (const r of recons) {
+    if (!isValidISODate(r.sub.renewalDate)) continue; // unknown renewal = no fake event
+    const d = r.sub.renewalDate.replace(/-/g, ''), end = addDays(r.sub.renewalDate, 1).replace(/-/g, '');
+    const notice = clampInt(r.sub.noticeDays);
+    lines.push('BEGIN:VEVENT',
+      `UID:${norm(r.sub.tool).replace(/[^a-z0-9]+/g, '-')}-${d}@seatwarden`,
+      `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${end}`,
+      `SUMMARY:${icsEsc(`${r.sub.sample ? '[SAMPLE] ' : ''}${r.sub.tool} renewal — cut ${r.reclaimable} seat(s) by ${r.noticeBy || r.sub.renewalDate}`)}`,
+      `DESCRIPTION:${icsEsc(`SeatWarden: ${r.sub.seatsBought} seats bought, ${r.activeUsers} active, ${r.ghost.length} ghost, ${r.leavers.length} leaver, ${r.unknown.length} unknown (not counted as waste), ${r.unused} unassigned. Waste ${fmtMoney(r.monthlyWasteMinor, r.sub.currency)}/mo in ${r.sub.currency}. Notice deadline ${r.noticeBy || 'unknown'}.${r.sub.sample ? ' SAMPLE data.' : ''}`)}`,
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER:-P${notice}D`,
+      `DESCRIPTION:${icsEsc(`Notice deadline for ${r.sub.tool}: cut ${r.reclaimable} seat(s) before renewal ${r.sub.renewalDate}.`)}`,
+      'END:VALARM', 'END:VEVENT');
+  }
+  lines.push('END:VCALENDAR');
+  return lines.map(icsFold).join('\r\n') + '\r\n';
+}
+
+// --- Backup serialize/restore round-trip (shape-validated, extras dropped) ---
+export interface BackupState { subs: Sub[]; assigns: Assign[]; savings: Saving[]; leavers: Leaver[];
+  threshold: number; home: Currency;
+  fx: { rates: Record<string, number>; date: string; fetched: string; source?: string; checkedAt?: string } | null;
+  manualRate: string; manualCurrency: Currency | '' }
+export const serializeBackup = (s: BackupState) => JSON.stringify({ app: 'seatwarden', version: '0.3.0', ...s }, null, 2);
+const isCur = (x: any): x is Currency => ['INR', 'USD', 'EUR', 'GBP'].includes(x);
+const str = (x: any) => typeof x === 'string' ? x : '';
+const num = (x: any) => Number.isFinite(x) ? x : 0;
+export function parseBackup(text: string): BackupState | null {
+  let j: any; try { j = JSON.parse(text); } catch { return null; }
+  if (!j || !Array.isArray(j.subs) || !Array.isArray(j.assigns) || !Array.isArray(j.savings)) return null;
+  const subs: Sub[] = j.subs.filter((s: any) => s && str(s.tool)).map((s: any) => ({
+    id: str(s.id) || uid(), tool: str(s.tool), vendor: str(s.vendor), category: str(s.category),
+    seatsBought: clampInt(num(s.seatsBought)), pricePerSeatMinor: clampInt(num(s.pricePerSeatMinor)),
+    cycle: s.cycle === 'annual' ? 'annual' : 'monthly', currency: isCur(s.currency) ? s.currency : 'USD',
+    renewalDate: isValidISODate(str(s.renewalDate)) ? s.renewalDate : '', noticeDays: clampInt(num(s.noticeDays)),
+    owner: str(s.owner), notes: str(s.notes), ...(s.sample ? { sample: true } : {}) }));
+  const assigns: Assign[] = j.assigns.filter((a: any) => a && str(a.tool) && str(a.person)).map((a: any) => ({
+    id: str(a.id) || uid(), tool: str(a.tool), person: str(a.person), email: str(a.email),
+    lastActive: isValidISODate(str(a.lastActive)) ? a.lastActive : '',
+    status: ['active', 'left', 'unknown'].includes(a.status) ? a.status : 'unknown',
+    role: str(a.role), ...(str(a.reclaimed) ? { reclaimed: str(a.reclaimed) } : {}),
+    ...(a.sample ? { sample: true } : {}), ...(str(a.source) ? { source: str(a.source) } : {}) }));
+  const savings: Saving[] = j.savings.filter((s: any) => s && str(s.tool)).map((s: any) => ({
+    id: str(s.id) || uid(), tool: str(s.tool), person: str(s.person), seats: clampInt(num(s.seats)),
+    monthlyMinorHome: Math.round(num(s.monthlyMinorHome)), date: str(s.date), evidence: str(s.evidence),
+    ...(s.sample ? { sample: true } : {}) }));
+  const leavers: Leaver[] = (Array.isArray(j.leavers) ? j.leavers : [])
+    .filter((l: any) => l && (str(l.email) || str(l.person))).map((l: any) => ({
+      id: str(l.id) || uid(), person: str(l.person), email: str(l.email),
+      leaveDate: isValidISODate(str(l.leaveDate)) ? l.leaveDate : '', ...(l.sample ? { sample: true } : {}) }));
+  const fx = j.fx && typeof j.fx === 'object' && j.fx.rates && isValidISODate(str(j.fx.date))
+    ? { rates: Object.fromEntries(Object.entries(j.fx.rates).filter(([, v]) => Number.isFinite(v) && (v as number) > 0)) as Record<string, number>,
+        date: j.fx.date, fetched: str(j.fx.fetched), source: str(j.fx.source) || undefined, checkedAt: str(j.fx.checkedAt) || undefined }
+    : null;
+  return { subs, assigns, savings, leavers,
+    threshold: [30, 60, 90].includes(j.threshold) ? j.threshold : 60,
+    home: isCur(j.home) ? j.home : 'INR', fx: fx && Object.keys(fx.rates).length ? fx : null,
+    manualRate: str(j.manualRate), manualCurrency: isCur(j.manualCurrency) ? j.manualCurrency : '' };
+}
+
 export const csvCell = (v: string | number) => {
   let s = String(v);
   if (/^\s*[=+\-@\t\r]/.test(s)) s = "'" + s; // formula-injection neutralized
@@ -303,7 +578,7 @@ export function makeSamples(today: string): { subs: Sub[]; assigns: Assign[] } {
   };
   add('Slack', 34, i => i % 13, 'active');            // used this fortnight
   add('Slack', 5, i => 75 + i * 21, 'active');         // ghosts
-  add('Slack', 1, () => null, 'unknown');              // no last-active date = ghost
+  add('Slack', 1, () => null, 'unknown');              // no last-active date = unknown, never ghost/waste
   add('Slack', 4, i => 40 + i * 35, 'left');           // leavers still holding seats
   add('Microsoft Teams', 12, i => i % 9, 'active');
   add('Microsoft Teams', 2, i => 90 + i * 40, 'active');

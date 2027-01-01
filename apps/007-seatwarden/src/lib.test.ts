@@ -8,9 +8,11 @@ describe('reconciliation', () => {
     const r = reconcile(sub, a, 60, '2026-12-25');
     expect(r.unused).toBe(12); expect(r.reclaimable).toBe(12); expect(r.monthlyWasteMinor).toBe(18000);
   });
-  it('ghost + leaver counted, active not', () => {
+  it('ghost + leaver counted, unknown never ghost/waste', () => {
     const r = reconcile(sub, [mk('a', '2026-12-24'), mk('b', '2026-01-01'), mk('c', '2026-12-24', 'left'), mk('d', '')], 60, '2026-12-25');
-    expect(r.activeUsers).toBe(1); expect(r.ghost.length).toBe(2); expect(r.leavers.length).toBe(1); expect(r.unused).toBe(46);
+    expect(r.activeUsers).toBe(1); expect(r.ghost.length).toBe(1); expect(r.unknown.length).toBe(1);
+    expect(r.leavers.length).toBe(1); expect(r.unused).toBe(46);
+    expect(r.reclaimable).toBe(46 + 1 + 1); // unknown seat excluded from waste
   });
   it('renewal + notice dates', () => {
     const r = reconcile(sub, [], 60, '2026-12-25');
@@ -71,10 +73,11 @@ describe('advance audit regressions', () => {
     expect(fmtMoney(1500, 'USD')).toBe('$15');
     expect(fmtMoney(-1550, 'USD')).toBe('-$15.50');
   });
-  it('ghost: threshold boundary, future/invalid/no date', () => {
+  it('ghost: threshold boundary; future/invalid/no date = unknown, never ghost', () => {
     const r = reconcile(sub, [mk('edge', '2026-10-26'), mk('over', '2026-10-25'), mk('future', '2027-06-01'), mk('bad', '2026-02-31'), mk('none', '')], 60, '2026-12-25');
     expect(r.activeUsers).toBe(1); // exactly 60d idle is not ghost
-    expect(r.ghost.map(a => a.person).sort()).toEqual(['bad', 'future', 'none', 'over']);
+    expect(r.ghost.map(a => a.person)).toEqual(['over']);
+    expect(r.unknown.map(a => a.person).sort()).toEqual(['bad', 'future', 'none']);
   });
   it('duplicate person rows count as one seat, freshest wins', () => {
     const dup = [{ ...mk('Asha', '2026-01-01'), email: 'asha@x.com' }, { ...mk('Asha', '2026-12-24'), id: 'a2', email: 'ASHA@x.com' }];
@@ -134,9 +137,9 @@ describe('advance audit regressions', () => {
       expect(subs.every(x => x.sample)).toBe(true);
       const recons = subs.map(x => reconcile(x, assigns, 60, today));
       const slack = recons[0];
-      expect(slack.activeUsers).toBe(34); expect(slack.ghost.length).toBe(6);
+      expect(slack.activeUsers).toBe(34); expect(slack.ghost.length).toBe(5); expect(slack.unknown.length).toBe(1);
       expect(slack.leavers.length).toBe(4); expect(slack.unused).toBe(6);
-      expect(slack.monthlyWasteMinor).toBe(16 * 1500);
+      expect(slack.monthlyWasteMinor).toBe(15 * 1500); // 6 unused + 5 ghost + 4 leaver; unknown excluded
       expect(recons[3].noticePassed).toBe(true);        // Zoom
       expect(recons[4].renewalIn).toBe(9);              // Notion urgent but actionable
       expect(recons[4].noticePassed).toBe(false);
@@ -166,5 +169,118 @@ describe('live FX payloads (shapes verified live 2026-12-26)', () => {
     expect(parseFxV1({ base: 'USD', date: '2026-12-24', rates: { EUR: 0.93502, GBP: 0.78278, INR: 92.89 } })?.date).toBe('2026-12-24');
     expect(parseFxV1({ base: 'EUR', date: '2026-12-24', rates: { EUR: 1, GBP: 1, INR: 1 } })).toBeNull();
     expect(parseFxV1({ base: 'USD', date: '2026-02-31', rates: { EUR: 1, GBP: 1, INR: 1 } })).toBeNull();
+  });
+});
+
+import { detectPreset, importPresetAssigns, parseLeavers, matchLeavers, buildRenewalIcs,
+  totalsByCurrency, convertedTotals, serializeBackup, parseBackup, purgeSamples, hasSamples } from './lib';
+describe('v0.3 advance: vendor presets', () => {
+  it('Google Workspace export: names, last sign-in, Never/suspended = unknown not ghost', () => {
+    const csv = 'First Name [Required],Last Name [Required],Email Address [Required],Status,Last Sign In,Org Unit Path\n' +
+      'Asha,Sharma,asha@co.com,Active,"Dec 20, 2026",/Staff\n' +
+      'Old,Timer,old@co.com,Active,"Jun 1, 2026",/Staff\n' +
+      'New,Joiner,new@co.com,Active,Never,/Staff\n' +
+      'Sus,Pended,sus@co.com,Suspended,"Dec 24, 2026",/Staff';
+    expect(detectPreset(csv.split('\n')[0].split(','))).toBe('google');
+    const r = importPresetAssigns(csv, []);
+    expect(r.preset).toBe('google'); expect(r.items.length).toBe(4);
+    expect(r.items[0]).toMatchObject({ tool: 'Google Workspace', person: 'Asha Sharma', lastActive: '2026-12-20', status: 'active' });
+    expect(r.items[2].lastActive).toBe(''); expect(r.items[3].status).toBe('unknown');
+    const gw = { ...sub, tool: 'Google Workspace', seatsBought: 4 };
+    const rec = reconcile(gw, r.items, 60, '2026-12-25');
+    expect(rec.activeUsers).toBe(2); expect(rec.ghost.length).toBe(1); expect(rec.unknown.length).toBe(1);
+    expect(importPresetAssigns(csv, r.items).items.length).toBe(0); // re-import dedupes
+    expect(importAssigns(csv, []).items.length).toBe(4); // auto-detected via generic import too
+  });
+  it('Microsoft 365 license export: one seat per assigned product, blocked = unknown', () => {
+    const csv = 'User Principal Name,Display Name,Last Activity Date,Assigned Products,Block credential\n' +
+      'asha@co.com,Asha Sharma,2026-12-20,Microsoft 365 E3; Visio Plan 2,FALSE\n' +
+      'gone@co.com,Gone Person,,Microsoft 365 E3,TRUE';
+    const r = importPresetAssigns(csv, []);
+    expect(r.preset).toBe('m365'); expect(r.items.length).toBe(3);
+    expect(r.items.map(a => a.tool).sort()).toEqual(['Microsoft 365 E3', 'Microsoft 365 E3', 'Visio Plan 2']);
+    expect(r.items.find(a => a.person === 'Gone Person')!.status).toBe('unknown');
+    expect(r.items.find(a => a.person === 'Gone Person')!.lastActive).toBe('');
+    expect(r.warnings.join(' ')).toMatch(/no price/);
+  });
+  it('Okta app assignment + user export shapes', () => {
+    const csv = 'Application,User,Email,Status,Last Login\nSlack,asha@co.com,asha@co.com,ACTIVE,2026-12-24T10:00:00Z\n' +
+      'Slack,old@co.com,old@co.com,DEPROVISIONED,2026-01-01T10:00:00Z';
+    const r = importPresetAssigns(csv, []);
+    expect(r.preset).toBe('okta'); expect(r.items.length).toBe(2);
+    expect(r.items[0]).toMatchObject({ tool: 'Slack', status: 'active', lastActive: '2026-12-24' });
+    expect(r.items[1].status).toBe('unknown'); // deprovisioned != proven leaver
+    const users = 'login,email,firstName,lastName,status,lastLogin\nasha@co.com,asha@co.com,Asha,Sharma,ACTIVE,2026-12-24';
+    const r2 = importPresetAssigns(users, [], 'Okta');
+    expect(r2.preset).toBe('okta'); expect(r2.items[0].person).toBe('Asha Sharma');
+    expect(detectPreset(['Tool', 'User', 'Email'])).toBeNull(); // generic CSV not claimed as preset
+  });
+});
+describe('v0.3 advance: HR leaver cross-match', () => {
+  const assigns: Assign[] = [
+    { id: '1', tool: 'Slack', person: 'Asha Sharma', email: 'asha@co.com', lastActive: '2026-12-24', status: 'active', role: '' },
+    { id: '2', tool: 'Slack', person: 'Rohan Patel', email: 'rohan@co.com', lastActive: '2026-12-24', status: 'active', role: '' },
+    { id: '3', tool: 'Figma', person: 'Asha Sharma', email: 'asha@co.com', lastActive: '2026-12-24', status: 'active', role: '' },
+    { id: '4', tool: 'Slack', person: 'Re Claimed', email: 're@co.com', lastActive: '', status: 'left', role: '', reclaimed: '2026-12-01' }];
+  const subs: Sub[] = [sub, { ...sub, id: '2', tool: 'Figma', pricePerSeatMinor: 18000, cycle: 'annual' }];
+  it('paste + CSV parse, dedupe, flag with money; active employee never flagged', () => {
+    const paste = parseLeavers('asha@co.com, 2026-12-01\nasha@co.com\n\nre@co.com 2026-11-01\nfuture@co.com, 2027-06-01');
+    expect(paste.items.length).toBe(3); expect(paste.dupes).toBe(1);
+    const m = matchLeavers(assigns, paste.items, subs, '2026-12-25');
+    expect(m.length).toBe(2); // Asha on Slack + Figma; reclaimed seat and active Rohan excluded
+    expect(m.map(x => x.tool).sort()).toEqual(['Figma', 'Slack']);
+    expect(m.find(x => x.tool === 'Slack')!.monthlyMinor).toBe(1500);
+    expect(m.find(x => x.tool === 'Figma')!.monthlyMinor).toBe(1500); // annual normalized
+    expect(m.some(x => x.assign.person === 'Rohan Patel')).toBe(false); // inverse
+    const csv = parseLeavers('Email,Name,Last Day\nrohan@co.com,Rohan Patel,31/02/2027');
+    expect(csv.items[0].leaveDate).toBe(''); // impossible date = unknown, warned
+    expect(csv.warnings.join(' ')).toMatch(/not understood/);
+    const up = matchLeavers(assigns, parseLeavers('rohan@co.com, 2027-06-01').items, subs, '2026-12-25');
+    expect(up[0].upcoming).toBe(true);
+  });
+});
+describe('v0.3 advance: FX totals, sample purge, ICS, backup', () => {
+  it('no converted total without real rates; per-currency always; sample excluded', () => {
+    const recons = [reconcile(sub, [], 60, '2026-12-25'),
+      reconcile({ ...sub, id: '2', tool: 'Notion', currency: 'INR', pricePerSeatMinor: 65000, seatsBought: 10 }, [], 60, '2026-12-25')];
+    expect(convertedTotals(recons, 'INR', {})).toBeNull(); // FX unknown, no fake/partial total
+    expect(totalsByCurrency(recons)).toEqual([
+      { currency: 'INR', spendMinor: 650000, wasteMinor: 650000 },
+      { currency: 'USD', spendMinor: 75000, wasteMinor: 75000 }]);
+    expect(convertedTotals(recons, 'INR', { INR: 90 })!.spendMinor).toBe(650000 + 75000 * 90);
+    expect(convertedTotals([recons[1]], 'INR', {})!.spendMinor).toBe(650000); // home-only needs no FX
+    const sm = makeSamples('2026-12-25');
+    expect(hasSamples(sm.subs, sm.assigns)).toBe(true);
+    expect(purgeSamples(sm.subs)).toEqual([]); expect(purgeSamples(sm.assigns)).toEqual([]);
+  });
+  it('ICS: escaping, DTSTAMP, notice alarm, sample label, unknown renewal skipped', () => {
+    const evil = { ...sub, tool: 'Slack; Pro, Inc\\x', renewalDate: '2027-01-15', noticeDays: 30 };
+    const sample = { ...sub, id: '9', tool: 'Zoom', renewalDate: '2027-02-01', sample: true };
+    const noDate = { ...sub, id: '10', tool: 'Ghost', renewalDate: '' };
+    const ics = buildRenewalIcs([evil, sample, noDate].map(x => reconcile(x, [], 60, '2026-12-25')),
+      new Date('2026-12-25T10:20:30Z'));
+    expect(ics).toContain('DTSTAMP:20261225T102030Z');
+    expect(ics).toContain('SUMMARY:Slack\\; Pro\\, Inc\\\\x renewal');
+    expect(ics).toContain('TRIGGER:-P30D');
+    expect(ics).toContain('[SAMPLE] Zoom renewal');
+    expect(ics).not.toContain('Ghost renewal');
+    expect(ics.split('\r\n').every(l => new TextEncoder().encode(l).length <= 75)).toBe(true);
+    expect(ics.endsWith('\r\n')).toBe(true);
+  });
+  it('backup round-trip preserves everything; hostile backup sanitized', () => {
+    const state = { subs: [sub], assigns: [mk('Asha', '2026-12-24')], savings: [],
+      leavers: [{ id: 'l1', person: 'Asha', email: 'asha@co.com', leaveDate: '2026-12-01' }],
+      threshold: 90, home: 'EUR' as const,
+      fx: { rates: { INR: 90, EUR: 0.93 }, date: '2026-12-24', fetched: '2026-12-25', source: 'Frankfurter v2', checkedAt: '2026-12-25T10:00:00Z' },
+      manualRate: '', manualCurrency: '' as const };
+    const back = parseBackup(serializeBackup(state))!;
+    expect(back.subs).toEqual(state.subs); expect(back.leavers).toEqual(state.leavers);
+    expect(back.fx).toEqual(state.fx); expect(back.threshold).toBe(90); expect(back.home).toBe('EUR');
+    expect(parseBackup('{"subs":[],"assigns":[],"savings":[],"__proto__":{"x":1},"evil":"=cmd"}')!.subs).toEqual([]);
+    expect(parseBackup('not json')).toBeNull();
+    expect(parseBackup('{"subs":[{"tool":"X","seatsBought":-5,"currency":"JPY","renewalDate":"2027-02-31"}],"assigns":[],"savings":[]}')!.subs[0])
+      .toMatchObject({ seatsBought: 0, currency: 'USD', renewalDate: '' });
+    // old backup without leavers still restores
+    expect(parseBackup('{"subs":[],"assigns":[],"savings":[]}')!.leavers).toEqual([]);
   });
 });

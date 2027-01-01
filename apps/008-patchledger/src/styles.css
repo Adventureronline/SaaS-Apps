@@ -31,6 +31,7 @@ button.danger{border-color:var(--red);color:var(--red)}
 .panel h3{margin-top:0;color:var(--slate);letter-spacing:.05em;text-transform:uppercase}
 .worst{list-style:none;padding:0;margin:0}.worst li{padding:10px 0;border-bottom:1px dashed var(--line)}
 .lamp{display:inline-block;width:13px;height:13px;border-radius:50%;margin-right:8px;background:var(--amber);box-shadow:0 0 8px currentColor}
+.lamp.at-risk,.lamp.reboot-pending,.lamp.due-soon{background:var(--amber);color:var(--amber)}
 .lamp.overdue,.lamp.eol{background:var(--red);color:var(--red)}
 .lamp.stale,.lamp.unknown{background:#7d8fa3;color:#7d8fa3}
 .why{color:#40586e}
@@ -45,7 +46,7 @@ button.danger{border-color:var(--red);color:var(--red)}
 .tag{font-size:11px;font-weight:800;background:#f2b705;padding:2px 7px;border-radius:4px}
 .state{margin-left:auto;font-weight:800;font-size:13px}
 .state.compliant,.state.due-soon{color:var(--green)} .state.due-soon{color:#b57d00}
-.state.overdue,.state.eol{color:var(--red)} .state.reboot-pending{color:#b57d00}
+.state.overdue,.state.eol{color:var(--red)} .state.reboot-pending,.state.at-risk{color:#b57d00}
 .state.stale,.state.unknown,.state.exempt{color:#7d8fa3}
 dl{display:grid;grid-template-columns:1fr 1fr;gap:8px}dt{color:var(--dim);font-size:12px;text-transform:uppercase}dd{margin:2px 0 0;font-weight:600}
 .search{flex:1;min-width:220px;padding:11px 14px;border:2px solid var(--line);border-radius:8px;font:inherit}
@@ -78,7 +79,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 4px}
 .chip{border-radius:999px;padding:6px 13px;font-size:13px;background:#fff}
 .chip.compliant{border-color:var(--green);color:var(--green)}
-.chip.due-soon,.chip.reboot-pending{border-color:var(--amber);color:#9a6a00}
+.chip.due-soon,.chip.reboot-pending,.chip.at-risk{border-color:var(--amber);color:#9a6a00}
 .chip.overdue,.chip.eol{border-color:var(--red);color:var(--red)}
 .chip.stale,.chip.unknown,.chip.exempt{border-color:#7d8fa3;color:#5b7186}
 .card{transition:transform .15s,box-shadow .15s}

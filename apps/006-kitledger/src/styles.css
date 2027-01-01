@@ -72,3 +72,12 @@ code{background:#e8e2d4;padding:1px 5px;border:1px solid #b9b096}
  .panel{padding:14px}.drawer{width:100vw;padding:16px}
  .labels{justify-content:center}.empty{padding:22px 14px}
 }
+/* KitVault v0.3.0: stocktake + camera scan (same theme) */
+.scanner{margin:10px 0}
+.scanvideo{width:100%;max-width:520px;aspect-ratio:4/3;object-fit:cover;background:#22261a;border:3px solid #3c4231;box-shadow:5px 5px 0 #b9b096;margin-bottom:10px}
+.stockcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:14px;margin:14px 0}
+.stockcols h3{margin:0 0 8px;letter-spacing:1px}
+.taglist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.taglist li{background:#fffdf4;border:2px solid #b9b096;border-left:8px solid #3c4231;padding:7px 10px;overflow-wrap:anywhere}
+.checkline{display:flex;gap:8px;align-items:center}
+.checkline input{width:auto}

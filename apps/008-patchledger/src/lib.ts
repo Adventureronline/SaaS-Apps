@@ -5,15 +5,23 @@
 // A device whose OS lifecycle was never checked (or whose version matches no
 // known cycle, or whose cached lifecycle data is stale) can be overdue/stale
 // on known facts, but can never be called compliant: EOL is unruled-out.
+// Pending updates move the verdict too (thresholds in Policy, defaults:
+// >=10 pending, any critical pending, or >=3 high pending = overdue/
+// noncompliant; >=4 pending or any high pending = at-risk, NOT counted
+// within policy; 1-3 pending with no high/critical = due-soon).
+// Unknown pending count = unknown verdict, never compliant. Sample devices
+// never mix with real ones in totals/scores/exports (see effectiveDevices).
 
 export type OS = 'windows' | 'macos' | 'ubuntu' | 'linux' | 'android' | 'ios';
 export type Ring = 'pilot' | 'broad' | 'critical';
 export type PatchClass = 'critical' | 'standard' | 'routine';
-export type State = 'compliant' | 'due-soon' | 'overdue' | 'reboot-pending' | 'stale' | 'eol' | 'exempt' | 'unknown';
+export type State = 'compliant' | 'due-soon' | 'at-risk' | 'overdue' | 'reboot-pending' | 'stale' | 'eol' | 'exempt' | 'unknown';
 
 export interface Device {
   id: string; hostname: string; serial: string; owner: string; dept: string; location: string;
   os: OS; osVersion: string; lastPatch: string; pending: number | null;
+  pendingCritical?: number | null; pendingHigh?: number | null;
+  source?: string; checkedAt?: string; // provenance: where this record came from, when
   rebootPending: boolean; rebootSince: string; lastCheckin: string;
   criticality: 'critical' | 'high' | 'normal'; ring: Ring; patchClass: PatchClass;
   exempt: boolean; exemptReason: string; sample?: boolean;
@@ -21,12 +29,14 @@ export interface Device {
 export interface Policy {
   criticalDays: number; standardDays: number; routineDays: number;
   rebootGraceDays: number; checkinDays: number; staleDays: number; dueSoonDays: number;
+  pendingAtRisk: number; pendingOverdue: number; // pending-update thresholds
   freezeFrom: string; freezeTo: string;
   wavePilot: string; waveBroad: string; waveCritical: string;
 }
 export const DEFAULT_POLICY: Policy = {
   criticalDays: 7, standardDays: 14, routineDays: 30,
   rebootGraceDays: 3, checkinDays: 7, staleDays: 14, dueSoonDays: 3,
+  pendingAtRisk: 4, pendingOverdue: 10,
   freezeFrom: '', freezeTo: '', wavePilot: '', waveBroad: '', waveCritical: '',
 };
 export const STORAGE_KEY = 'fleetpatch-v1';
@@ -37,7 +47,18 @@ export function pickStoredState(current: string | null, legacy: string | null): 
   if (legacy) return { raw: legacy, migrated: true };
   return { raw: null, migrated: false };
 }
-export interface Snapshot { at: string; source: string; total: number; eligible: number; compliant: number; pct: number; policy: Policy; }
+export interface Snapshot { at: string; source: string; total: number; eligible: number; compliant: number; pct: number | null; policy: Policy; sample?: boolean; }
+/** Devices that count: real devices only when any exist; a sample-only fleet
+ *  grades as itself but is labelled sample everywhere it surfaces. */
+export function effectiveDevices(devices: Device[]): { devices: Device[]; sampleOnly: boolean; sampleCount: number; realCount: number } {
+  const real = devices.filter(d => !d.sample);
+  const sampleCount = devices.length - real.length;
+  return real.length ? { devices: real, sampleOnly: false, sampleCount, realCount: real.length }
+    : { devices, sampleOnly: sampleCount > 0, sampleCount, realCount: 0 };
+}
+/** First real data clears samples: drop sample rows once a real row exists. */
+export const clearSamplesIfReal = (devices: Device[]): Device[] =>
+  devices.some(d => !d.sample) ? devices.filter(d => !d.sample) : devices;
 export interface EolInfo { product: string; cycle: string; eol: string | null; latest: string; fetchedAt: string; }
 /** What we know about a device's OS lifecycle: a matched cycle, null = checked
  *  but version unmatched (or no lifecycle source for this OS), 'unchecked' =
@@ -66,6 +87,22 @@ export function inFreeze(p: Policy, now: number): boolean {
 }
 
 export interface Verdict { state: State; why: string; ageDays: number | null; dueIn: number | null; }
+/** Pending-update pressure, independent of patch age. Severity counts, when
+ *  present, raise the effective total (a critical count above the total is
+ *  inconsistent data — trust the larger, never the flattering smaller). */
+export function pendingAssessment(d: Device, p: Policy): { level: 'unknown' | 'none' | 'low' | 'at-risk' | 'overdue'; total: number | null; note: string } {
+  const crit = d.pendingCritical ?? null, high = d.pendingHigh ?? null;
+  const sevKnown = crit !== null || high !== null;
+  if (d.pending === null && !sevKnown) return { level: 'unknown', total: null, note: 'pending update count unknown' };
+  const total = Math.max(d.pending ?? 0, (crit ?? 0) + (high ?? 0));
+  const atRiskN = p.pendingAtRisk ?? DEFAULT_POLICY.pendingAtRisk;
+  const overdueN = p.pendingOverdue ?? DEFAULT_POLICY.pendingOverdue;
+  const sev = crit ? ` incl. ${crit} critical` : high ? ` incl. ${high} high-severity` : total > 0 && !sevKnown ? ' (severity unknown)' : '';
+  const note = total === 0 ? 'no updates pending' : `${total} update(s) pending${sev}`;
+  if ((crit ?? 0) > 0 || (high ?? 0) >= 3 || total >= overdueN) return { level: 'overdue', total, note };
+  if ((high ?? 0) > 0 || total >= atRiskN) return { level: 'at-risk', total, note };
+  return { level: total === 0 ? 'none' : 'low', total, note };
+}
 export function verdict(d: Device, p: Policy, now: number, eol?: EolLookup): Verdict {
   const age = daysBetween(d.lastPatch, now);
   if (d.exempt) return { state: 'exempt', why: `Exempt${d.exemptReason ? ': ' + d.exemptReason : ''} — excluded from eligible fleet`, ageDays: age, dueIn: null };
@@ -76,8 +113,15 @@ export function verdict(d: Device, p: Policy, now: number, eol?: EolLookup): Ver
   if (checkinAge === null) return { state: 'unknown', why: 'No last check-in recorded — posture unknown, never assumed compliant', ageDays: age, dueIn: null };
   if (checkinAge < -1) return { state: 'unknown', why: `Last check-in ${d.lastCheckin} is in the future — data error, posture unknown`, ageDays: age, dueIn: null };
   if (checkinAge > p.staleDays) return { state: 'stale', why: `No check-in for ${checkinAge}d (stale after ${p.staleDays}d) — data too old to trust`, ageDays: age, dueIn: null };
+  const pend = pendingAssessment(d, p);
+  if (age !== null && age < -1) return { state: 'unknown', why: `Last patch ${d.lastPatch} is in the future — data error, posture unknown`, ageDays: age, dueIn: null };
+  // A known pending backlog is a known fact: it grades even when the
+  // last-patch date is missing (e.g. WSUS needed-count exports).
+  if (pend.level === 'overdue')
+    return { state: 'overdue', why: `${pend.note} — at/over the noncompliant threshold (${p.pendingOverdue ?? DEFAULT_POLICY.pendingOverdue}+ pending, any critical, or 3+ high)${age === null ? '; last-patch date also unknown' : `, last patched ${Math.max(0, age)}d ago`}`, ageDays: age, dueIn: null };
+  if (pend.level === 'at-risk')
+    return { state: 'at-risk', why: `${pend.note} — at-risk, not counted compliant (${p.pendingAtRisk ?? DEFAULT_POLICY.pendingAtRisk}+ pending or any high-severity)${age === null ? '; last-patch date also unknown' : `, last patched ${Math.max(0, age)}d ago`}`, ageDays: age, dueIn: null };
   if (age === null) return { state: 'unknown', why: 'No last-patch date recorded — unknown, never assumed compliant', ageDays: null, dueIn: null };
-  if (age < -1) return { state: 'unknown', why: `Last patch ${d.lastPatch} is in the future — data error, posture unknown`, ageDays: age, dueIn: null };
   const limit = policyDays(p, d.patchClass);
   const dueIn = limit - Math.max(0, age);
   if (d.rebootPending) {
@@ -86,7 +130,7 @@ export function verdict(d: Device, p: Policy, now: number, eol?: EolLookup): Ver
   }
   if (age > limit) {
     const frozen = inFreeze(p, now);
-    return { state: 'overdue', why: `Last patched ${age}d ago, ${d.patchClass} policy is ${limit}d — ${age - limit}d overdue${frozen ? ' (inside freeze window — still counted, chase after freeze)' : ''}${d.pending ? `, ${d.pending} update(s) pending` : ''}`, ageDays: age, dueIn };
+    return { state: 'overdue', why: `Last patched ${age}d ago, ${d.patchClass} policy is ${limit}d — ${age - limit}d overdue${frozen ? ' (inside freeze window — still counted, chase after freeze)' : ''}, ${pend.note}`, ageDays: age, dueIn };
   }
   // Within the patch window on known facts — but compliance also requires the
   // OS itself to still receive patches. Unchecked / unmatched / stale-cache
@@ -99,10 +143,12 @@ export function verdict(d: Device, p: Policy, now: number, eol?: EolLookup): Ver
     if (eol === null)
       return { state: 'unknown', why: `Patched ${Math.max(0, age)}d ago, but ${d.os} version "${d.osVersion || '?'}" matches no known lifecycle cycle — end-of-life unruled-out`, ageDays: age, dueIn };
   }
+  if (pend.level === 'unknown')
+    return { state: 'unknown', why: `Patched ${Math.max(0, age)}d ago within policy, but pending update count is unknown — cannot call compliant`, ageDays: age, dueIn };
   const checkinNote = checkinAge > p.checkinDays ? `, check-in overdue (${checkinAge}d, expected every ${p.checkinDays}d)` : `, checked in ${Math.max(0, checkinAge)}d ago`;
-  const pendingNote = d.pending ? `, ${d.pending} update(s) pending` : '';
-  if (dueIn <= p.dueSoonDays) return { state: 'due-soon', why: `Patched ${Math.max(0, age)}d ago, due within ${dueIn}d (${d.patchClass} policy ${limit}d)${pendingNote}${checkinNote}`, ageDays: age, dueIn };
-  return { state: 'compliant', why: `Patched ${Math.max(0, age)}d ago within ${d.patchClass} policy ${limit}d${pendingNote}${checkinNote}`, ageDays: age, dueIn };
+  if (pend.level === 'low') return { state: 'due-soon', why: `Patched ${Math.max(0, age)}d ago within ${d.patchClass} policy ${limit}d, but ${pend.note} — due soon${checkinNote}`, ageDays: age, dueIn };
+  if (dueIn <= p.dueSoonDays) return { state: 'due-soon', why: `Patched ${Math.max(0, age)}d ago, due within ${dueIn}d (${d.patchClass} policy ${limit}d), ${pend.note}${checkinNote}`, ageDays: age, dueIn };
+  return { state: 'compliant', why: `Patched ${Math.max(0, age)}d ago within ${d.patchClass} policy ${limit}d, ${pend.note}${checkinNote}`, ageDays: age, dueIn };
 }
 /** Resolve a device's lifecycle lookup from the cache. A device with no cache
  *  entry for its OS product is 'unchecked' — distinct from checked-unmatched.
@@ -125,6 +171,7 @@ export const eolFor = (map: EolMap, d: Device): EolLookup => (d.id in map ? map[
 
 export interface FleetStats {
   total: number; eligible: number; exempt: number; compliant: number; pct: number;
+  sampleOnly: boolean; sampleCount: number; realCount: number;
   counts: Record<State, number>;
   byOs: Record<string, { eligible: number; compliant: number; pct: number }>;
   byDept: Record<string, { eligible: number; compliant: number; pct: number }>;
@@ -134,7 +181,8 @@ export interface FleetStats {
 // No eligible devices is 0% / not-applicable — never a flattering 100%.
 const pctOf = (c: number, e: number) => (e === 0 ? 0 : Math.round((c / e) * 1000) / 10);
 export function fleetStats(devices: Device[], p: Policy, now: number, eolMap: EolMap): FleetStats {
-  const counts: Record<State, number> = { compliant: 0, 'due-soon': 0, overdue: 0, 'reboot-pending': 0, stale: 0, eol: 0, exempt: 0, unknown: 0 };
+  const counts: Record<State, number> = { compliant: 0, 'due-soon': 0, 'at-risk': 0, overdue: 0, 'reboot-pending': 0, stale: 0, eol: 0, exempt: 0, unknown: 0 };
+  const eff = effectiveDevices(devices); devices = eff.devices;
   const bucket = () => ({ eligible: 0, compliant: 0, pct: 100 });
   const byOs: FleetStats['byOs'] = {}, byDept: FleetStats['byDept'] = {}, byRing: FleetStats['byRing'] = {};
   const agingDefs = [[0, 7, '0–7d'], [8, 14, '8–14d'], [15, 30, '15–30d'], [31, 60, '31–60d'], [61, 1e9, '61d+'], [-1, -1, 'unknown']] as const;
@@ -155,18 +203,23 @@ export function fleetStats(devices: Device[], p: Policy, now: number, eolMap: Eo
     }
   }
   for (const map of [byOs, byDept, byRing]) for (const k in map) map[k].pct = pctOf(map[k].compliant, map[k].eligible);
-  return { total: devices.length, eligible, exempt: counts.exempt, compliant, pct: pctOf(compliant, eligible), counts, byOs, byDept, byRing, aging };
+  return { total: devices.length, eligible, exempt: counts.exempt, compliant, pct: pctOf(compliant, eligible), sampleOnly: eff.sampleOnly, sampleCount: eff.sampleCount, realCount: eff.realCount, counts, byOs, byDept, byRing, aging };
 }
 export function worstOffenders(devices: Device[], p: Policy, now: number, eolMap: EolMap, n = 8) {
-  const rank: Record<State, number> = { eol: 0, overdue: 1, 'reboot-pending': 2, stale: 3, unknown: 4, 'due-soon': 5, compliant: 6, exempt: 7 };
-  return devices.map(d => ({ d, v: verdict(d, p, now, eolFor(eolMap, d)) }))
-    .filter(x => rank[x.v.state] < 5)
+  const rank: Record<State, number> = { eol: 0, overdue: 1, 'reboot-pending': 2, 'at-risk': 3, stale: 4, unknown: 5, 'due-soon': 6, compliant: 7, exempt: 8 };
+  return effectiveDevices(devices).devices.map(d => ({ d, v: verdict(d, p, now, eolFor(eolMap, d)) }))
+    .filter(x => rank[x.v.state] < 6)
     .sort((a, b) => rank[a.v.state] - rank[b.v.state] || (b.v.ageDays ?? 0) - (a.v.ageDays ?? 0)).slice(0, n);
 }
 export function makeSnapshot(devices: Device[], p: Policy, now: number, eolMap: EolMap, source: string): Snapshot {
   const s = fleetStats(devices, p, now, eolMap);
-  return { at: new Date(now).toISOString(), source, total: s.total, eligible: s.eligible, compliant: s.compliant, pct: s.pct, policy: { ...p } };
+  // No eligible devices = pct unknown (null), never 0% or 100% in the trend.
+  return { at: new Date(now).toISOString(), source, total: s.total, eligible: s.eligible, compliant: s.compliant, pct: s.eligible ? s.pct : null, policy: { ...p }, sample: s.sampleOnly };
 }
+/** Trend points: real snapshots with a real percentage only. Sample and
+ *  empty-fleet snapshots stay in the list, labelled, but never draw the line. */
+export const trendSnapshots = (snapshots: Snapshot[]): Snapshot[] =>
+  snapshots.filter(s => !s.sample && s.eligible > 0 && s.pct !== null && s.pct !== undefined);
 
 // ---- endoflife.date mapping (live source, CORS * verified) ----
 // Audited live 2026-12-26 against endoflife.date for the then-current cycles:
@@ -285,6 +338,25 @@ export function parseCsv(text: string): Record<string, string>[] {
   return rows.slice(1).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
 }
 const pick = (r: Record<string, string>, keys: string[]) => { for (const k of keys) if (r[k]) return r[k]; return ''; };
+export type ImportPreset = 'intune' | 'jamf' | 'wsus' | 'generic';
+export const PRESET_LABEL: Record<ImportPreset, string> = {
+  intune: 'Microsoft Intune device compliance export', jamf: 'Jamf Pro inventory export',
+  wsus: 'WSUS computer status report', generic: 'Generic device CSV',
+};
+/** Detect the exporting system from its header signature (normalized keys). */
+export function detectPreset(headers: string[]): ImportPreset {
+  const h = new Set(headers);
+  const has = (...ks: string[]) => ks.some(k => h.has(k));
+  if (has('neededcount', 'laststatusreport', 'installednotapplicablecount', 'failedcount', 'needed', 'updatesneeded') && has('computername', 'name', 'hostname')) return 'wsus';
+  if (has('lastinventoryupdate', 'jamfproid', 'managementid') || (has('computername') && has('operatingsystemversion') && has('username', 'building'))) return 'jamf';
+  if (has('primaryuserupn', 'userprincipalname', 'managedby', 'compliancestate', 'compliance', 'enrollmentdate', 'azureaddeviceid', 'intunedeviceid') && has('devicename', 'hostname', 'name')) return 'intune';
+  return 'generic';
+}
+const parseCount = (raw: string): number | null => {
+  if (!raw.trim()) return null;
+  const n = Number(raw.trim().replace(/,/g, ''));
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null; // negative/garbage = unknown, never 0
+};
 export function normDate(s: string): string {
   if (!s) return '';
   const valid = (y: number, m: number, d: number) => {
@@ -310,10 +382,10 @@ const PLACEHOLDER = /^(n\/?a|unknown|none|null|-|to be filled.*|default string|0
 const cleanSerial = (v: string) => (PLACEHOLDER.test(v.trim()) ? '' : v.trim());
 const truthy = (v: string) => /^(yes|true|1|y|pending|required|exempt)$/i.test(v.trim()) || /pending|required/i.test(v);
 export function rowToDevice(r: Record<string, string>): Device | null {
-  const hostname = pick(r, ['hostname', 'devicename', 'computername', 'name', 'device', 'assetname']);
+  const hostname = pick(r, ['hostname', 'devicename', 'computername', 'name', 'device', 'assetname', 'computer']);
   if (!hostname) return null;
-  const osRaw = pick(r, ['os', 'operatingsystem', 'platform', 'osname', 'operatingsystemname']);
-  let osVersion = pick(r, ['osversion', 'operatingsystemversion', 'version', 'build', 'osbuild', 'release', 'osrelease']);
+  const osRaw = pick(r, ['os', 'operatingsystem', 'platform', 'osname', 'operatingsystemname', 'osplatform']);
+  let osVersion = pick(r, ['osversion', 'operatingsystemversion', 'version', 'build', 'osbuild', 'release', 'osrelease', 'operatingsystembuild']);
   // Exports often fold the version into the OS column ("Windows 11 24H2",
   // "macOS 15.8") with no separate version column — recover it for EOL match.
   if (!osVersion && osRaw) {
@@ -327,25 +399,31 @@ export function rowToDevice(r: Record<string, string>): Device | null {
     else if (/ipad/i.test(osRaw)) osVersion = `iPadOS ${osVersion}`.trim();
     else if (/debian/i.test(osRaw)) osVersion = `Debian ${osVersion}`.trim();
   }
-  const pendRaw = pick(r, ['pendingupdates', 'pending', 'updatespending', 'missingpatches', 'pendingpatches', 'missingupdates']);
-  const pendNum = pendRaw === '' ? null : parseInt(pendRaw, 10);
-  const rebootRaw = pick(r, ['rebootpending', 'pendingreboot', 'restartpending', 'rebootrequired', 'pendingrestart']);
+  // WSUS splits needed vs failed; both are uninstalled updates owed.
+  const needed = parseCount(pick(r, ['neededcount', 'needed', 'updatesneeded']));
+  const failed = parseCount(pick(r, ['failedcount', 'failed']));
+  const pendRaw = pick(r, ['pendingupdates', 'pending', 'updatespending', 'missingpatches', 'pendingpatches', 'missingupdates', 'availableupdates', 'availablesoftwareupdates', 'pendingsoftwareupdates', 'updatesavailable']);
+  let pending = parseCount(pendRaw);
+  if (pending === null && (needed !== null || failed !== null)) pending = (needed ?? 0) + (failed ?? 0);
+  const pendingCritical = parseCount(pick(r, ['pendingcritical', 'criticalpending', 'criticalupdatespending', 'criticalupdatesneeded', 'criticalneeded', 'pendingcriticalupdates']));
+  const pendingHigh = parseCount(pick(r, ['pendinghigh', 'highpending', 'highupdatespending', 'highupdatesneeded', 'highneeded', 'securityupdatespending', 'pendingsecurityupdates', 'securityupdatesneeded']));
+  const rebootRaw = pick(r, ['rebootpending', 'pendingreboot', 'restartpending', 'rebootrequired', 'pendingrestart', 'rebootneeded']);
   const ringRaw = pick(r, ['ring', 'wave', 'patchring', 'group', 'deploymentring']).toLowerCase();
   const critRaw = pick(r, ['criticality', 'priority', 'importance']).toLowerCase();
   const classRaw = pick(r, ['patchclass', 'patchpriority', 'updateclass']).toLowerCase();
   return {
     id: uid(), hostname,
     serial: cleanSerial(pick(r, ['serial', 'serialnumber', 'serialno', 'serialnumberprimary'])),
-    owner: pick(r, ['owner', 'assignedto', 'user', 'primaryuser', 'username', 'employee', 'managedby']),
-    dept: pick(r, ['dept', 'department', 'team', 'businessunit']),
-    location: pick(r, ['location', 'site', 'office']),
+    owner: pick(r, ['owner', 'assignedto', 'user', 'primaryuser', 'username', 'employee', 'primaryuserupn', 'userprincipalname', 'upn', 'realname']),
+    dept: pick(r, ['dept', 'department', 'team', 'businessunit', 'departmentname']),
+    location: pick(r, ['location', 'site', 'office', 'building']),
     os: normOs(osRaw || osVersion),
     osVersion,
-    lastPatch: normDate(pick(r, ['lastpatch', 'lastpatched', 'lastpatchdate', 'patchdate', 'lastupdate', 'lastsecurityupdate', 'lastpatchinstalldate', 'patchinstalldate', 'lastwindowsupdate', 'lastosupdate'])),
-    pending: pendNum === null || Number.isNaN(pendNum) ? null : Math.max(0, pendNum),
+    lastPatch: normDate(pick(r, ['lastpatch', 'lastpatched', 'lastpatchdate', 'patchdate', 'lastupdate', 'lastsecurityupdate', 'lastpatchinstalldate', 'patchinstalldate', 'lastwindowsupdate', 'lastosupdate', 'lastupdateinstalled', 'lastinstalledupdate', 'lastpatchinstalled'])),
+    pending, pendingCritical, pendingHigh,
     rebootPending: truthy(rebootRaw),
     rebootSince: normDate(pick(r, ['rebootsince', 'rebootpendingdate'])),
-    lastCheckin: normDate(pick(r, ['lastcheckin', 'lastseen', 'lastsync', 'lastcontact', 'lastinventory', 'checkin', 'lastcheckindate', 'lastsynced'])),
+    lastCheckin: normDate(pick(r, ['lastcheckin', 'lastseen', 'lastsync', 'lastcontact', 'lastinventory', 'checkin', 'lastcheckindate', 'lastsynced', 'lastinventoryupdate', 'laststatusreport', 'lastcontacttime', 'lastsynceddatetime', 'lastcheckindatetime'])),
     criticality: critRaw.includes('crit') ? 'critical' : critRaw.includes('high') ? 'high' : 'normal',
     ring: ringRaw.includes('pilot') ? 'pilot' : ringRaw.includes('crit') ? 'critical' : 'broad',
     patchClass: classRaw.includes('crit') ? 'critical' : classRaw.includes('routine') ? 'routine'
@@ -354,16 +432,23 @@ export function rowToDevice(r: Record<string, string>): Device | null {
     exemptReason: pick(r, ['exemptreason', 'exemptionreason']),
   };
 }
-export interface ImportPreview { add: Device[]; update: Device[]; skipped: number; warnings: string[]; }
-export function previewImport(rows: Record<string, string>[], existing: Device[]): ImportPreview {
+export interface ImportPreview { add: Device[]; update: Device[]; skipped: number; warnings: string[]; preset: ImportPreset; presetLabel: string; }
+export function previewImport(rows: Record<string, string>[], existingAll: Device[], meta?: { source?: string; checkedAt?: string }): ImportPreview {
+  const preset = detectPreset(rows.length ? Object.keys(rows[0]) : []);
+  const source = meta?.source || PRESET_LABEL[preset];
+  const checkedAt = meta?.checkedAt || new Date().toISOString();
+  // Samples never absorb a real import: match against real devices only, so
+  // the first real import replaces the sample fleet instead of updating it.
+  const existing = existingAll.filter(d => !d.sample);
   const key = (d: Device) => (d.hostname.toLowerCase() + '|' + d.serial.toLowerCase());
   const byKey = new Map(existing.map(d => [key(d), d]));
   const byHost = new Map(existing.map(d => [d.hostname.toLowerCase(), d]));
   const seen = new Set<string>(); const add: Device[] = [], update: Device[] = [], warnings: string[] = [];
   let skipped = 0;
   for (const r of rows) {
-    const d = rowToDevice(r);
-    if (!d) { skipped++; continue; }
+    const raw = rowToDevice(r);
+    if (!raw) { skipped++; continue; }
+    const d: Device = { ...raw, source, checkedAt };
     if (seen.has(key(d))) { warnings.push(`Duplicate in file: ${d.hostname} — kept first`); skipped++; continue; }
     seen.add(key(d));
     const match = byKey.get(key(d)) || (!d.serial ? byHost.get(d.hostname.toLowerCase()) : undefined);
@@ -374,6 +459,8 @@ export function previewImport(rows: Record<string, string>[], existing: Device[]
       for (const f of ['serial', 'owner', 'dept', 'location', 'osVersion', 'lastPatch', 'lastCheckin', 'rebootSince', 'exemptReason'] as const)
         if (!merged[f]) merged[f] = match[f];
       if (merged.pending === null) merged.pending = match.pending;
+      if (merged.pendingCritical == null) merged.pendingCritical = match.pendingCritical ?? null;
+      if (merged.pendingHigh == null) merged.pendingHigh = match.pendingHigh ?? null;
       update.push(merged);
     } else {
       const hostTwin = byHost.get(d.hostname.toLowerCase());
@@ -382,21 +469,71 @@ export function previewImport(rows: Record<string, string>[], existing: Device[]
       add.push(d);
     }
   }
-  return { add, update, skipped, warnings };
+  return { add, update, skipped, warnings, preset, presetLabel: PRESET_LABEL[preset] };
+}
+/** Apply an import: samples cleared, updates replace by id, adds append.
+ *  Re-importing the same file updates in place — never double-counts. */
+export function mergeImport(existing: Device[], preview: ImportPreview): Device[] {
+  const real = existing.filter(d => !d.sample);
+  return [...real.filter(d => !preview.update.some(u => u.id === d.id)), ...preview.update, ...preview.add];
 }
 export const csvCell = (s: string | number) => {
   let v = String(s ?? '');
   if (/^\s*[=+\-@\t\r]/.test(v)) v = "'" + v.trimStart(); // formula-injection guard (incl. leading spaces)
   return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
 };
+const CHASE_RANK: Record<State, number> = { eol: 0, overdue: 1, 'reboot-pending': 2, 'at-risk': 3, stale: 4, unknown: 5, 'due-soon': 6, compliant: 7, exempt: 8 };
+function chaseRows(devices: Device[], p: Policy, now: number, eolMap: EolMap) {
+  const eff = effectiveDevices(devices);
+  const rows = eff.devices.map(d => ({ d, v: verdict(d, p, now, eolFor(eolMap, d)) }))
+    .filter(x => !['compliant', 'exempt'].includes(x.v.state));
+  return { rows, sampleOnly: eff.sampleOnly };
+}
 export function chaseCsv(devices: Device[], p: Policy, now: number, eolMap: EolMap): string {
-  const rank: Record<State, number> = { eol: 0, overdue: 1, 'reboot-pending': 2, stale: 3, unknown: 4, 'due-soon': 5, compliant: 6, exempt: 7 };
-  const head = ['hostname', 'owner', 'dept', 'os', 'osVersion', 'state', 'why', 'lastPatch', 'lastCheckin', 'pending', 'ring', 'location', 'criticality', 'dueInDays'];
-  const lines = devices.map(d => ({ d, v: verdict(d, p, now, eolFor(eolMap, d)) }))
-    .filter(x => !['compliant', 'exempt'].includes(x.v.state))
-    .sort((a, b) => rank[a.v.state] - rank[b.v.state] || a.d.owner.localeCompare(b.d.owner) || a.d.hostname.localeCompare(b.d.hostname))
-    .map(({ d, v }) => [d.hostname, d.owner, d.dept, d.os, d.osVersion, v.state, v.why, d.lastPatch, d.lastCheckin, d.pending ?? '', d.ring, d.location, d.criticality, v.dueIn ?? ''].map(csvCell).join(','));
+  const { rows } = chaseRows(devices, p, now, eolMap);
+  const head = ['hostname', 'owner', 'dept', 'os', 'osVersion', 'state', 'why', 'lastPatch', 'lastCheckin', 'pending', 'pendingCritical', 'pendingHigh', 'ring', 'location', 'criticality', 'dueInDays', 'sample', 'source', 'checkedAt'];
+  const lines = rows
+    .sort((a, b) => CHASE_RANK[a.v.state] - CHASE_RANK[b.v.state] || a.d.owner.localeCompare(b.d.owner) || a.d.hostname.localeCompare(b.d.hostname))
+    .map(({ d, v }) => [d.hostname, d.owner, d.dept, d.os, d.osVersion, v.state, v.why, d.lastPatch, d.lastCheckin, d.pending ?? 'unknown', d.pendingCritical ?? '', d.pendingHigh ?? '', d.ring, d.location, d.criticality, v.dueIn ?? '', d.sample ? 'SAMPLE' : '', d.source || '', d.checkedAt || ''].map(csvCell).join(','));
   return [head.join(','), ...lines].join('\n');
+}
+/** Per-owner chase list: who to nag, grouped, worst first inside each owner. */
+export function ownerChase(devices: Device[], p: Policy, now: number, eolMap: EolMap) {
+  const { rows, sampleOnly } = chaseRows(devices, p, now, eolMap);
+  const byOwner = new Map<string, typeof rows>();
+  for (const r of rows) {
+    const owner = r.d.owner.trim() || '(no owner — assign one)';
+    byOwner.set(owner, [...(byOwner.get(owner) || []), r]);
+  }
+  const groups = [...byOwner.entries()]
+    .map(([owner, rs]) => ({ owner, rows: rs.sort((a, b) => CHASE_RANK[a.v.state] - CHASE_RANK[b.v.state] || a.d.hostname.localeCompare(b.d.hostname)) }))
+    .sort((a, b) => a.owner.localeCompare(b.owner));
+  return { groups, sampleOnly, total: rows.length };
+}
+export function ownerChaseCsv(devices: Device[], p: Policy, now: number, eolMap: EolMap): string {
+  const { groups } = ownerChase(devices, p, now, eolMap);
+  const head = ['owner', 'devicesToChase', 'hostname', 'state', 'why', 'os', 'osVersion', 'lastPatch', 'lastCheckin', 'pending', 'sample', 'source', 'checkedAt'];
+  const lines: string[] = [];
+  for (const g of groups) for (const { d, v } of g.rows)
+    lines.push([g.owner, g.rows.length, d.hostname, v.state, v.why, d.os, d.osVersion, d.lastPatch, d.lastCheckin, d.pending ?? 'unknown', d.sample ? 'SAMPLE' : '', d.source || '', d.checkedAt || ''].map(csvCell).join(','));
+  return [head.join(','), ...lines].join('\n');
+}
+const textSafe = (v: string) => {
+  const t = String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+  return /^[=+\-@]/.test(t) ? "'" + t : t; // formula guard if pasted into a sheet
+};
+export function ownerChaseText(devices: Device[], p: Policy, now: number, eolMap: EolMap): string {
+  const { groups, sampleOnly, total } = ownerChase(devices, p, now, eolMap);
+  const out = [`FleetPatch chase list by owner — generated ${new Date(now).toISOString()}${sampleOnly ? ' — SAMPLE fleet (fictional)' : ''}`,
+    `${total} device(s) to chase across ${groups.length} owner(s). States: overdue/at-risk/reboot-pending/stale/unknown/due-soon; compliant and exempt excluded.`, ''];
+  if (!groups.length) out.push('Nothing to chase — fleet is green.');
+  for (const g of groups) {
+    out.push(`${textSafe(g.owner)} (${g.rows.length} device${g.rows.length === 1 ? '' : 's'})`);
+    for (const { d, v } of g.rows)
+      out.push(`  - ${textSafe(d.hostname)} [${v.state}] ${textSafe(v.why)}${d.sample ? ' [SAMPLE]' : ''} (source: ${textSafe(d.source || 'manual/imported')}${d.checkedAt ? ', checked ' + d.checkedAt.slice(0, 10) : ''})`);
+    out.push('');
+  }
+  return out.join('\n');
 }
 /** Import template with dates relative to today, so it never looks stale. */
 export function templateCsv(now: number): string {
@@ -417,7 +554,7 @@ export function templateCsv(now: number): string {
  */
 export function samples(now: number): Device[] {
   const d = (days: number) => isoDay(now - days * DAY);
-  const base = { pending: 0, rebootPending: false, rebootSince: '', criticality: 'normal' as const, ring: 'broad' as Ring, patchClass: 'standard' as PatchClass, exempt: false, exemptReason: '', sample: true };
+  const base = { pending: 0, rebootPending: false, rebootSince: '', criticality: 'normal' as const, ring: 'broad' as Ring, patchClass: 'standard' as PatchClass, exempt: false, exemptReason: '', sample: true, pendingCritical: null, pendingHigh: null, source: 'SAMPLE fleet (fictional)', checkedAt: '' };
   return [
     { ...base, id: uid(), hostname: 'LT-ENG-014', serial: '5CG2410ABC', owner: 'Maya Chen', dept: 'Engineering', location: 'Austin', os: 'windows', osVersion: '11 26H2', lastPatch: d(3), lastCheckin: d(0), ring: 'pilot' },
     { ...base, id: uid(), hostname: 'LT-ENG-027', serial: '5CG2387KLM', owner: 'Jonas Weber', dept: 'Engineering', location: 'Berlin', os: 'windows', osVersion: '11 25H2', lastPatch: d(9), lastCheckin: d(1), pending: 1 },
@@ -438,4 +575,74 @@ export function samples(now: number): Device[] {
     { ...base, id: uid(), hostname: 'LT-SUP-009', serial: '5CG2455SUP', owner: 'Oliver Brown', dept: 'Support', location: 'Dublin', os: 'windows', osVersion: '11 25H2', lastPatch: d(1), lastCheckin: d(0) },
     { ...base, id: uid(), hostname: 'TAB-WH-06', serial: 'R52N90WH06', owner: 'Warehouse team', dept: 'Ops', location: 'Rotterdam', os: 'android', osVersion: '14', lastPatch: d(26), lastCheckin: d(6), pending: 5, patchClass: 'routine' },
   ];
+}
+
+// ---- Backup export / restore (whitelisted, round-trip tested) ----
+export interface BackupState {
+  devices: Device[]; policy: Policy; snapshots: Snapshot[];
+  eolCache: Record<string, { at: string; cycles: EolCycle[] }>; lastImport: string;
+}
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+const countOrNull = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
+function sanitizeDevice(raw: unknown): Device | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const d = raw as Record<string, unknown>;
+  const hostname = str(d.hostname).trim();
+  if (!hostname) return null;
+  const osList: OS[] = ['windows', 'macos', 'ubuntu', 'linux', 'android', 'ios'];
+  return {
+    id: str(d.id) || uid(), hostname, serial: str(d.serial), owner: str(d.owner),
+    dept: str(d.dept), location: str(d.location),
+    os: osList.includes(d.os as OS) ? (d.os as OS) : 'linux', osVersion: str(d.osVersion),
+    lastPatch: normDate(str(d.lastPatch)), pending: countOrNull(d.pending),
+    pendingCritical: countOrNull(d.pendingCritical), pendingHigh: countOrNull(d.pendingHigh),
+    rebootPending: d.rebootPending === true, rebootSince: normDate(str(d.rebootSince)),
+    lastCheckin: normDate(str(d.lastCheckin)),
+    criticality: d.criticality === 'critical' || d.criticality === 'high' ? d.criticality : 'normal',
+    ring: d.ring === 'pilot' || d.ring === 'critical' ? d.ring : 'broad',
+    patchClass: d.patchClass === 'critical' || d.patchClass === 'routine' ? d.patchClass : 'standard',
+    exempt: d.exempt === true, exemptReason: str(d.exemptReason),
+    sample: d.sample === true, source: str(d.source), checkedAt: str(d.checkedAt),
+  };
+}
+/** Restore: only known fields survive (injected keys/secrets are dropped),
+ *  duplicates by id or hostname+serial collapse to the first copy. */
+export function sanitizeBackup(raw: unknown): BackupState {
+  const s = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const seen = new Set<string>(); const devices: Device[] = [];
+  for (const item of Array.isArray(s.devices) ? s.devices : []) {
+    const d = sanitizeDevice(item);
+    if (!d) continue;
+    const key = d.hostname.toLowerCase() + '|' + d.serial.toLowerCase();
+    if (seen.has(d.id) || seen.has(key)) continue;
+    seen.add(d.id); seen.add(key); devices.push(d);
+  }
+  const pol = (s.policy && typeof s.policy === 'object' ? s.policy : {}) as Record<string, unknown>;
+  const policy: Policy = { ...DEFAULT_POLICY };
+  for (const k of ['criticalDays', 'standardDays', 'routineDays', 'rebootGraceDays', 'checkinDays', 'staleDays', 'dueSoonDays', 'pendingAtRisk', 'pendingOverdue'] as const)
+    if (typeof pol[k] === 'number' && Number.isFinite(pol[k]) && (pol[k] as number) >= 0) policy[k] = pol[k] as number;
+  for (const k of ['freezeFrom', 'freezeTo', 'wavePilot', 'waveBroad', 'waveCritical'] as const) policy[k] = normDate(str(pol[k]));
+  const snapshots: Snapshot[] = (Array.isArray(s.snapshots) ? s.snapshots : [])
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && typeof (x as Record<string, unknown>).at === 'string')
+    .map(x => ({
+      at: str(x.at), source: str(x.source) || 'snapshot',
+      total: countOrNull(x.total) ?? 0, eligible: countOrNull(x.eligible) ?? 0,
+      compliant: countOrNull(x.compliant) ?? 0,
+      pct: typeof x.pct === 'number' && Number.isFinite(x.pct) ? x.pct : null,
+      policy: { ...DEFAULT_POLICY, ...((x.policy && typeof x.policy === 'object' ? x.policy : {}) as Partial<Policy>) },
+      sample: x.sample === true,
+    }));
+  const eolCache: BackupState['eolCache'] = {};
+  if (s.eolCache && typeof s.eolCache === 'object')
+    for (const [k, v] of Object.entries(s.eolCache as Record<string, unknown>))
+      if (v && typeof v === 'object' && Array.isArray((v as Record<string, unknown>).cycles))
+        eolCache[k] = { at: str((v as Record<string, unknown>).at), cycles: (v as { cycles: EolCycle[] }).cycles };
+  return { devices, policy, snapshots, eolCache, lastImport: str(s.lastImport) };
+}
+export const serializeBackup = (state: BackupState): string => JSON.stringify(sanitizeBackup(state), null, 2);
+export function parseBackup(text: string): BackupState {
+  const raw = JSON.parse(text) as unknown;
+  if (!raw || typeof raw !== 'object' || !Array.isArray((raw as Record<string, unknown>).devices))
+    throw new Error('not a FleetPatch backup');
+  return sanitizeBackup(raw);
 }
