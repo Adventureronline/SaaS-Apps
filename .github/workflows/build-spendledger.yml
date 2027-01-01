@@ -1,4 +1,4 @@
-name: Build SpendLedger
+name: Build SpendLedger v0.3.0
 
 on:
   push:
