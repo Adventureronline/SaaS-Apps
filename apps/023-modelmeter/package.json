@@ -6,7 +6,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
-  "description": "ModelMeter \u2014 LLM cost controller: usage import, cost by model/feature/day, budget projection, switch saving, dated editable pricing. Zero LLM calls. Local-first Windows + Android, Python FastAPI companion.",
+  "description": "ModelMeter \u2014 LLM cost & token budget controller: usage import, dated/live prices, budget burn and switch savings. Zero LLM calls. Local-first Windows + Android, Python FastAPI companion.",
   "devDependencies": {
     "@capacitor/cli": "^7.4.0",
     "@resvg/resvg-js": "^2.6.2",
@@ -30,5 +30,5 @@
     "test": "vitest run"
   },
   "type": "module",
-  "version": "0.1.1"
+  "version": "0.2.0"
 }

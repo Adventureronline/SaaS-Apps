@@ -14,3 +14,21 @@ def init():
         c.execute("""CREATE TABLE IF NOT EXISTS prices(
         model TEXT PRIMARY KEY,provider TEXT,input_per_m DOUBLE PRECISION NOT NULL,
         output_per_m DOUBLE PRECISION NOT NULL,cached_per_m DOUBLE PRECISION,as_of TEXT NOT NULL,source TEXT)""")
+        c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT)")
+        # v0.2.0 columns, added in place so existing databases keep their data.
+        pg = DATABASE_URL.startswith("postgres")
+        for table, col, decl in [
+            ("usage_rows", "cached_mode", "TEXT DEFAULT 'subset'"),
+            ("usage_rows", "cache_creation_tokens", "BIGINT DEFAULT 0"),
+            ("usage_rows", "sample", "INTEGER DEFAULT 0"),
+            ("usage_rows", "row_key", "TEXT"),
+            ("prices", "cache_write_per_m", "DOUBLE PRECISION"),
+            ("prices", "note", "TEXT"),
+            ("prices", "prior_json", "TEXT"),
+        ]:
+            try:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {'IF NOT EXISTS ' if pg else ''}{col} {decl}")
+            except Exception:
+                if pg:
+                    raise
+        c.execute("CREATE INDEX IF NOT EXISTS idx_usage_row_key ON usage_rows(row_key)")

@@ -9,3 +9,8 @@ button{background:#1e1b4b;color:#ede9fe;border:1px solid #6d28d9;border-radius:9
 .event{display:flex;gap:14px;padding:12px;border-bottom:1px solid #312e81}.event small{display:block;color:#a5b4fc}.prov{color:#22d3ee;font-family:monospace}.row{display:flex;gap:10px;margin:12px 0}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}footer{color:#8b5cf6;text-align:center;padding:20px}
 @media(max-width:700px){.cards{grid-template-columns:1fr 1fr}.grid2{grid-template-columns:1fr}h1{font-size:24px}nav{margin:0}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.badge{background:#f59e0b;color:#111827;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:800;letter-spacing:.08em}
+input,select{background:#0b0618;color:#ede9fe;border:1px solid #6d28d9;border-radius:8px;padding:8px 10px;min-width:0}
+.finding .row input{flex:1}.filebtn{background:#1e1b4b;border:1px solid #6d28d9;border-radius:999px;padding:10px 16px;cursor:pointer}
+.grantrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px;border:1px solid #312e81;border-radius:10px;margin:6px 0}
+.grantrow input{flex:1 1 120px}.grantrow small{flex-basis:100%;color:#a5b4fc}
