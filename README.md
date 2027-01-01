@@ -7,7 +7,7 @@ real input, tests, and a GitHub Release with installers.
 
 ## ⬇ Download the apps
 
-> **Versions (advance pass 2027-01-01):** Apps 001–019 v0.3.0 · 020–031 v0.2.0 · 032–034 v0.2.0 — Tier A complete (34/34).
+> **Versions (advance pass 2027-01-01):** Apps 001–019 v0.3.0 · 020–031 v0.2.0 · 032–034 v0.2.0 — Tier A complete (34/34) · Tier B started.
 > Every app: must-have features, realistic/live data instead of sample data
 > (first real import clears samples), unknown never reads as pass/fail.
 
@@ -53,6 +53,10 @@ All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 | **033 HandoffDesk** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/handoffdesk-v0.2.0/HandoffDesk-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/handoffdesk-v0.2.0/HandoffDesk_0.2.0_x64-setup.exe) |
 | **034 CostWatcher** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/costwatcher-v0.2.0/CostWatcher-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/costwatcher-v0.2.0/CostWatcher_0.2.0_x64-setup.exe) |
 
+| **035 RenewalDeck** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewaldeck-v0.1.0/RenewalDeck-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewaldeck-v0.1.0/RenewalDeck_0.1.0_x64-setup.exe) |
+| **036 AckDesk** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/ackdesk-v0.1.0/AckDesk-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/ackdesk-v0.1.0/AckDesk_0.1.0_x64-setup.exe) |
+| **037 FlagJanitor** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/flagjanitor-v0.1.0/FlagJanitor-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/flagjanitor-v0.1.0/FlagJanitor_0.1.0_x64-setup.exe) |
+
 Installers are unsigned (free-only), so Windows SmartScreen / Android
 "unknown apps" warnings are expected — *More info → Run anyway* /
 *Install anyway*.
@@ -96,6 +100,9 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 032 | — | [RunbookRehearsal](apps/032-runbookrehearsal/) — DR Runbook Tester | A | Released v0.2.0, awaiting check |
 | 033 | — | [HandoffDesk](apps/033-handoffdesk/) — On-Call Handoff | A | Released v0.2.0, awaiting check |
 | 034 | — | [CostWatcher](apps/034-costwatcher/) — API/Cloud Cost Watcher | A | Released v0.2.0, awaiting check |
+| 035 | O19 | [RenewalDeck](apps/035-renewaldeck/) — Contract & Renewal Tracker | B | Released v0.1.0, awaiting check |
+| 036 | N158 | [AckDesk](apps/036-ackdesk/) — Policy Acknowledgement Tracker | B | Released v0.1.0, awaiting check |
+| 037 | N177 | [FlagJanitor](apps/037-flagjanitor/) — Feature Flag Cleanup Manager | B | Released v0.1.0, awaiting check |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
