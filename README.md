@@ -10,7 +10,7 @@ real input, tests, and a GitHub Release with installers.
 > **v0.2.0 deep-fix pass (2026-12-26):** Apps 001–019 audited for core-result
 > accuracy on real inputs, realistic data, better UI, and renamed where names
 > repeated ("Ledger" ×9). Apps 001–019 links point at v0.2.0; Apps 020–025
-> point at v0.1.0 (020–022 released 2026-12-27, 024–025 released 2026-12-31;
+> point at v0.1.0 (020–022 released 2026-12-27, 024–028 released 2026-12-31…2027-01-01;
 > 023 ModelMeter v0.1.1 released 2027-01-01, date-aware Gemini pricing).
 
 Installers are **not** inside the code folders — they are on each app's
@@ -43,6 +43,9 @@ Installers are **not** inside the code folders — they are on each app's
 | **023 ModelMeter** v0.1.1 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/modelmeter-v0.1.1/ModelMeter-v0.1.1-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/modelmeter-v0.1.1/ModelMeter_0.1.1_x64-setup.exe) |
 | **024 RotateWise** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/rotatewise-v0.1.0/RotateWise-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/rotatewise-v0.1.0/RotateWise_0.1.0_x64-setup.exe) |
 | **025 RetentionRadar** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/retentionradar-v0.1.0/RetentionRadar-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/retentionradar-v0.1.0/RetentionRadar_0.1.0_x64-setup.exe) |
+| **026 VendorGate** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/vendorgate-v0.1.0/VendorGate-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/vendorgate-v0.1.0/VendorGate_0.1.0_x64-setup.exe) |
+| **027 FreshPipe** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/freshpipe-v0.1.0/FreshPipe-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/freshpipe-v0.1.0/FreshPipe_0.1.0_x64-setup.exe) |
+| **028 CredCensus** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/credcensus-v0.1.0/CredCensus-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/credcensus-v0.1.0/CredCensus_0.1.0_x64-setup.exe) |
 
 All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 Installers are unsigned (free-only), so Windows SmartScreen / Android
@@ -76,9 +79,12 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 020 | N131 | [VendorScope](apps/020-vendorscope/) — Vendor Risk Assessment Portal | A | Released v0.1.0, confirmed |
 | 021 | N136 | [TrustFolio](apps/021-trustfolio/) — Customer Trust Center Builder | A | Released v0.1.0, confirmed |
 | 022 | N133 | [GrantScope](apps/022-grantscope/) — Cloud IAM Change Auditor | A | Released v0.1.0, confirmed |
-| 023 | N139 | [ModelMeter](apps/023-modelmeter/) — LLM Cost & Token Budget Controller | A | Released v0.1.1, awaiting check |
-| 024 | N145 | [RotateWise](apps/024-rotatewise/) — Secrets Rotation Orchestrator | A | Released v0.1.0, awaiting check |
-| 025 | N135 | [RetentionRadar](apps/025-retentionradar/) — Data Retention Policy Enforcer | A | Released v0.1.0, awaiting check |
+| 023 | N139 | [ModelMeter](apps/023-modelmeter/) — LLM Cost & Token Budget Controller | A | Released v0.1.1, confirmed |
+| 024 | N145 | [RotateWise](apps/024-rotatewise/) — Secrets Rotation Orchestrator | A | Released v0.1.0, confirmed |
+| 025 | N135 | [RetentionRadar](apps/025-retentionradar/) — Data Retention Policy Enforcer | A | Released v0.1.0, confirmed |
+| 026 | — | [VendorGate](apps/026-vendorgate/) — AI Vendor Risk Gate | A | Released v0.1.0, awaiting check |
+| 027 | — | [FreshPipe](apps/027-freshpipe/) — Pipeline Freshness Monitor | A | Released v0.1.0, awaiting check |
+| 028 | — | [CredCensus](apps/028-credcensus/) — Credential Inventory | A | Released v0.1.0, awaiting check |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
