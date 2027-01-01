@@ -12,7 +12,11 @@ uvicorn app.main:app --reload   # SQLite fallback (probedeck.db)
 docker compose up --build       # API + PostgreSQL
 ```
 
-Endpoints: `GET /health`, `POST /score` (cases + responses → scorecard,
-optional `store:true`), `POST /estimate` (estimate + hard-cap plan),
-`GET /runs`. NOT RUN never passes; invalid regex is an ERROR.
+Endpoints: `GET /health` (version 0.2.0), `POST /score` (cases + responses
++ optional live `errors` → scorecard, optional `store:true`),
+`POST /estimate` (estimate + hard-cap plan), `GET /runs`. NOT RUN never
+passes; empty/whitespace responses fail every card; unknown
+category/severity/assertion type is rejected 422 (never defaulted);
+invalid regex is an ERROR; live errors count as run-and-failed in the
+weighted score; assertion details are secret-redacted.
 Tests: `pip install -r requirements-dev.txt && pytest`.

@@ -21,4 +21,14 @@ def init():
         category TEXT NOT NULL, severity TEXT NOT NULL, users_affected BIGINT,
         detected_by TEXT, status TEXT NOT NULL, root_cause TEXT, fix TEXT,
         regression_test TEXT NOT NULL, resolved_date TEXT,
-        action_items TEXT NOT NULL, link TEXT)""")
+        action_items TEXT NOT NULL, link TEXT, source TEXT, checked_at TEXT,
+        is_sample INTEGER NOT NULL DEFAULT 0)""")
+        # v0.2 columns for pre-existing databases (no-op when already present).
+        for col, ddl in (("source","TEXT"),("checked_at","TEXT"),("is_sample","INTEGER NOT NULL DEFAULT 0")):
+            if DATABASE_URL.startswith("postgres"):
+                c.execute(f"ALTER TABLE incidents ADD COLUMN IF NOT EXISTS {col} {ddl}")
+            else:
+                try:
+                    c.execute(f"ALTER TABLE incidents ADD COLUMN {col} {ddl}")
+                except Exception:
+                    pass
