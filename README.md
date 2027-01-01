@@ -7,11 +7,9 @@ real input, tests, and a GitHub Release with installers.
 
 ## ⬇ Download the apps
 
-> **v0.2.0 deep-fix pass (2026-12-26):** Apps 001–019 audited for core-result
-> accuracy on real inputs, realistic data, better UI, and renamed where names
-> repeated ("Ledger" ×9). Apps 001–019 links point at v0.2.0; Apps 020–025
-> point at v0.1.0 (020–022 released 2026-12-27, 024–031 released 2026-12-31…2027-01-01;
-> 023 ModelMeter v0.1.1 released 2027-01-01, date-aware Gemini pricing).
+> **Versions:** Apps 001–019 v0.2.0 (deep-fix pass 2026-12-26: core-result
+> accuracy on real inputs, realistic data, better UI, repeated names renamed) ·
+> 020–022, 024–031 v0.1.0 · 023 ModelMeter v0.1.1 (date-aware Gemini pricing).
 
 Installers are **not** inside the code folders — they are on each app's
 **Release page** (also linked here, direct downloads, no sign-in needed):
@@ -59,25 +57,25 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 
 | # | ID | App | Tier | Status |
 |---|----|-----|------|--------|
-| 001 | O37 | [RenewWatch](apps/001-renewwatch/) — Certificate & Secret Expiration Monitor | A | Released v0.2.0, awaiting check |
-| 002 | N152 | [VersionDusk](apps/002-versiondusk/) — API Deprecation Tracker | A | Released v0.2.0, awaiting check |
-| 003 | N132 | [WaiverDesk](apps/003-waiverledger/) — Security Exception Register | A | Released v0.2.0, awaiting check |
-| 004 | N137 | [ModelDocket](apps/004-modeldocket/) — AI Model Inventory & Governance Register | A | Released v0.2.0, awaiting check |
-| 005 | O39 | [RemedyQueue](apps/005-remedyqueue/) — Vulnerability Remediation Tracker | A | Released v0.2.0, awaiting check |
-| 006 | O32 | [KitVault](apps/006-kitledger/) — IT Asset Management | A | Released v0.2.0, awaiting check |
-| 007 | O30 | [SeatWarden](apps/007-seatwarden/) — Subscription & Software Seat Auditor | A | Released v0.2.0, awaiting check |
-| 008 | N134 | [FleetPatch](apps/008-patchledger/) — Patch Compliance Dashboard | A | Released v0.2.0, awaiting check |
-| 009 | O105 | [IntegrationPulse](apps/009-integrationpulse/) — API Integration Health Monitor | A | Released v0.2.0, awaiting check |
-| 010 | N153 | [DeadLetterDesk](apps/010-deadletterdesk/) — Webhook Failure Monitor | A | Released v0.2.0, awaiting check |
+| 001 | O37 | [RenewWatch](apps/001-renewwatch/) — Certificate & Secret Expiration Monitor | A | Released v0.2.0, confirmed |
+| 002 | N152 | [VersionDusk](apps/002-versiondusk/) — API Deprecation Tracker | A | Released v0.2.0, confirmed |
+| 003 | N132 | [WaiverDesk](apps/003-waiverledger/) — Security Exception Register | A | Released v0.2.0, confirmed |
+| 004 | N137 | [ModelDocket](apps/004-modeldocket/) — AI Model Inventory & Governance Register | A | Released v0.2.0, confirmed |
+| 005 | O39 | [RemedyQueue](apps/005-remedyqueue/) — Vulnerability Remediation Tracker | A | Released v0.2.0, confirmed |
+| 006 | O32 | [KitVault](apps/006-kitledger/) — IT Asset Management | A | Released v0.2.0, confirmed |
+| 007 | O30 | [SeatWarden](apps/007-seatwarden/) — Subscription & Software Seat Auditor | A | Released v0.2.0, confirmed |
+| 008 | N134 | [FleetPatch](apps/008-patchledger/) — Patch Compliance Dashboard | A | Released v0.2.0, confirmed |
+| 009 | O105 | [IntegrationPulse](apps/009-integrationpulse/) — API Integration Health Monitor | A | Released v0.2.0, confirmed |
+| 010 | N153 | [DeadLetterDesk](apps/010-deadletterdesk/) — Webhook Failure Monitor | A | Released v0.2.0, confirmed |
 
-| 011 | O33 | [PerimeterMap](apps/011-surfaceledger/) — External Attack Surface Monitor | A | Released v0.2.0, awaiting check |
-| 012 | O31 | [ShieldScore](apps/012-shieldledger/) — SMB Cybersecurity Posture Dashboard | A | Released v0.2.0, awaiting check |
-| 013 | O34 | [VaultVerify](apps/013-vaultverify/) — Backup and Recovery Verification System | A | Released v0.2.0, awaiting check |
-| 014 | O101 | [SpendScope](apps/014-spendledger/) — SaaS Subscription Intelligence | A | Released v0.2.0, awaiting check |
-| 015 | O36 | [QuestDesk](apps/015-answervault/) — Security Questionnaire Automation | A | Released v0.2.0, awaiting check |
-| 016 | O44 | [AccessWarden](apps/016-accesswarden/) — SaaS Access & Permission Auditor | A | Released v0.2.0, awaiting check |
-| 017 | O127 | [DocWarden](apps/017-docwarden/) — AI Compliance Document Manager | A | Released v0.2.0, awaiting check |
-| 018 | O102 | [CloudBill](apps/018-cloudbill/) — Cloud Cost Attribution Platform | A | Released v0.2.0, awaiting check |
+| 011 | O33 | [PerimeterMap](apps/011-surfaceledger/) — External Attack Surface Monitor | A | Released v0.2.0, confirmed |
+| 012 | O31 | [ShieldScore](apps/012-shieldledger/) — SMB Cybersecurity Posture Dashboard | A | Released v0.2.0, confirmed |
+| 013 | O34 | [VaultVerify](apps/013-vaultverify/) — Backup and Recovery Verification System | A | Released v0.2.0, confirmed |
+| 014 | O101 | [SpendScope](apps/014-spendledger/) — SaaS Subscription Intelligence | A | Released v0.2.0, confirmed |
+| 015 | O36 | [QuestDesk](apps/015-answervault/) — Security Questionnaire Automation | A | Released v0.2.0, confirmed |
+| 016 | O44 | [AccessWarden](apps/016-accesswarden/) — SaaS Access & Permission Auditor | A | Released v0.2.0, confirmed |
+| 017 | O127 | [DocWarden](apps/017-docwarden/) — AI Compliance Document Manager | A | Released v0.2.0, confirmed |
+| 018 | O102 | [CloudBill](apps/018-cloudbill/) — Cloud Cost Attribution Platform | A | Released v0.2.0, confirmed |
 | 019 | O130 | [OutageWire](apps/019-outagewire/) — SaaS Dependency and Outage Monitor | A | Released v0.2.0, confirmed |
 | 020 | N131 | [VendorScope](apps/020-vendorscope/) — Vendor Risk Assessment Portal | A | Released v0.1.0, confirmed |
 | 021 | N136 | [TrustFolio](apps/021-trustfolio/) — Customer Trust Center Builder | A | Released v0.1.0, confirmed |
