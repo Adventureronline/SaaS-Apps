@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BAND_LABEL, approveAndSupersede, bandFor, clamp15, closeWaiver, daysUntil,
-  dedupeWaivers, detectAndParseImport, effectiveStatus, expiryText, inherentScore,
-  isOpen, lintWaiver, newWaiver, nextRegisterId, rejectWaiver, renewWaiver,
-  residualScore, reviewAgenda, riskLevel, sampleWaivers, sanitizeWaiver, toCsv,
-  todayISO, type Band, type ImportRow, type Status, type Waiver,
+  BAND_LABEL, addRealRecords, approveAndSupersede, bandFor, checkEvidenceLinks,
+  checkKev, clamp15, closeWaiver, daysUntil, dedupeImportRows, dedupeWaivers,
+  detectAndParseImport, effectiveStatus, evidenceLinkList, expiryText, extractCveIds,
+  importRowsToWaivers, inherentScore, isOpen, lintWaiver, newWaiver, nextRegisterId,
+  overdueDigest, overdueDigestCsv, overdueDigestMarkdown, parseBackup, parseKevCache,
+  redactSecrets, rejectWaiver, renewWaiver, residualScore, reviewAgenda, riskKnown,
+  riskLevel, riskText, sampleWaivers, sanitizeEvidenceLinks, sanitizeWaiver,
+  serializeBackup, statusCounts, toCsv, todayISO,
+  type Band, type EvidenceCheck, type ImportRow, type KevCheckResult,
+  type Status, type Waiver,
 } from './lib';
 
 // Storage keys keep the former WaiverLedger name on purpose: renaming them
@@ -12,6 +17,7 @@ import {
 // data identity did not.
 const LS_ITEMS = 'waiverledger.items.v1';
 const LS_SETTINGS = 'waiverledger.settings.v1';
+const LS_KEV_CACHE = 'waiverledger.kevCache.v1';
 type View = 'register' | 'matrix' | 'review' | 'import' | 'vault';
 const STATUSES: Status[] = ['draft', 'pending', 'approved', 'expired', 'closed', 'rejected'];
 
@@ -43,6 +49,23 @@ export default function App() {
     try { return JSON.parse(localStorage.getItem(LS_SETTINGS) ?? '{}').notify ?? false; } catch { return false; }
   });
   const [toast, setToast] = useState('');
+  const [kevResult, setKevResult] = useState<KevCheckResult | null>(null);
+  const [kevBusy, setKevBusy] = useState(false);
+  const kevCache = () => { try { return parseKevCache(localStorage.getItem(LS_KEV_CACHE)); } catch { return null; } };
+  const runKevCheck = async (force = false) => {
+    setKevBusy(true);
+    try {
+      const result = await checkKev(items, { cache: kevCache(), force });
+      setKevResult(result);
+      if (result.status === 'ok' && result.snapshot) {
+        try { localStorage.setItem(LS_KEV_CACHE, JSON.stringify(result.snapshot)); } catch { /* cache is best-effort */ }
+        setItems(result.items);
+        say(result.matchedIds.length
+          ? `KEV check: ${result.matchedIds.length} waiver(s) match CISA KEV and were reopened/flagged for re-approval.`
+          : 'KEV check complete: no waiver CVE matches the catalog. That is not an approval.');
+      } else say('KEV status unknown — feed unreachable. Unknown is not a pass; waivers unchanged.');
+    } finally { setKevBusy(false); }
+  };
 
   const storageWarned = useRef(false);
   useEffect(() => {
@@ -63,17 +86,32 @@ export default function App() {
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 3600); return () => clearTimeout(t); }, [toast]);
 
   const say = (m: string) => setToast(m);
-  const upsert = (w: Waiver) => setItems(prev =>
-    prev.some(x => x.id === w.id) ? prev.map(x => x.id === w.id ? w : x) : [w, ...prev]);
+  // First real add purges fictional samples; editing an existing record
+  // (including a sample) never purges anything.
+  const upsert = (w: Waiver): number => {
+    if (items.some(x => x.id === w.id)) {
+      setItems(prev => prev.map(x => x.id === w.id ? w : x));
+      return 0;
+    }
+    const { items: next, purgedSamples } = addRealRecords(items, [w]);
+    setItems(next);
+    return purgedSamples;
+  };
   const remove = (id: string) => { setItems(prev => prev.filter(x => x.id !== id)); say(`Record ${id} deleted.`); };
 
+  // Totals count REAL records only — samples are labelled demo data and
+  // never inflate summary/band/flag totals.
+  const realItems = useMemo(() => items.filter(w => !w.sample), [items]);
+  const sampleCount = items.length - realItems.length;
   const agenda = useMemo(() => reviewAgenda(items), [items]);
-  const flagCount = agenda.reduce((n, a) => n + a.flags.length, 0);
+  const flagCount = agenda.filter(a => !a.waiver.sample)
+    .reduce((n, a) => n + a.flags.length, 0);
+  const counts = useMemo(() => statusCounts(items), [items]);
   const bands = useMemo(() => {
-    const counts = new Map<Band, number>();
-    for (const w of items) counts.set(bandFor(w), (counts.get(bandFor(w)) ?? 0) + 1);
-    return counts;
-  }, [items]);
+    const m = new Map<Band, number>();
+    for (const w of realItems) m.set(bandFor(w), (m.get(bandFor(w)) ?? 0) + 1);
+    return m;
+  }, [realItems]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -85,7 +123,7 @@ export default function App() {
       // Open records first: closed history must not bury live exceptions
       // just because its expiry date is oldest.
       .sort((a, b) => (isOpen(a) ? 0 : 1) - (isOpen(b) ? 0 : 1)
-        || (sort === 'risk' ? residualScore(b) - residualScore(a)
+        || (sort === 'risk' ? (residualScore(b) ?? -1) - (residualScore(a) ?? -1)
         : sort === 'updated' ? b.updatedAt.localeCompare(a.updatedAt)
         : (a.expiryDate || '9999').localeCompare(b.expiryDate || '9999')));
   }, [items, band, query, sort]);
@@ -130,7 +168,8 @@ export default function App() {
       <p className="honesty">
         WaiverDesk <strong>documents decisions</strong> — it does not decide risk acceptance, verify
         approver identity, or give compliance advice. A clean lint means <em>no configured rules
-        triggered</em>, not that the risk is acceptable.
+        triggered</em>, not that the risk is acceptable. Network is used only when you press
+        an evidence-link or CISA KEV check — a reachable link or a KEV non-match never approves a waiver.
       </p>
 
       {(items.length === 0 || items.some(w => w.sample)) && view === 'register' && (
@@ -143,6 +182,7 @@ export default function App() {
       )}
       {items.some(w => w.sample) && view === 'register' && (
         <p className="sample-banner">Showing {items.filter(w => w.sample).length} fictional SAMPLE record(s) with dates relative to today — not real exceptions.
+          Samples are excluded from totals/exports and purge automatically on your first real import/add.
           <button className="btn small" onClick={() => { setItems(prev => prev.filter(x => !x.sample)); say('Samples cleared.'); }}>Clear samples</button></p>
       )}
 
@@ -164,14 +204,18 @@ export default function App() {
       {view === 'register' && items.length > 0 && (
         <main>
           <div className="summary" aria-label="Register summary">
-            <button onClick={() => { setBand('all'); }}><b>{items.filter(w => isOpen(w)).length}</b> open</button>
+            <button onClick={() => { setBand('all'); }}><b>{realItems.filter(w => isOpen(w)).length}</b> open{sampleCount ? ' (real only)' : ''}</button>
             <button className={(bands.get('overdue') ?? 0) ? 'alert' : ''} onClick={() => setBand('overdue')}><b>{bands.get('overdue') ?? 0}</b> expired, still open</button>
             <button onClick={() => setBand('critical')}><b>{bands.get('critical') ?? 0}</b> expiring ≤30 days</button>
             <button className={flagCount ? 'alert' : ''} onClick={() => setView('review')}><b>{flagCount}</b> lint flag{flagCount === 1 ? '' : 's'} to review</button>
           </div>
+          <p className="muted small status-counts">Real-register status counts (pending/draft past expiry read expired):
+            {' '}draft {counts.draft} · pending {counts.pending} · approved {counts.approved} ·
+            {' '}expired {counts.expired} · closed {counts.closed} · rejected {counts.rejected}
+            {sampleCount ? ` · ${sampleCount} SAMPLE excluded` : ''}</p>
           <div className="bandbar" role="group" aria-label="Expiry bands">
             <button className={band === 'all' ? 'chip active' : 'chip'} onClick={() => setBand('all')}>
-              All · {items.length}</button>
+              All · {items.length}{sampleCount ? ` (incl. ${sampleCount} SAMPLE)` : ''}</button>
             {(Object.keys(BAND_LABEL) as Band[]).filter(b => (bands.get(b) ?? 0) > 0).map(b => (
               <button key={b} className={`chip band-${b}${band === b ? ' active' : ''}`}
                 onClick={() => setBand(band === b ? 'all' : b)}>
@@ -198,10 +242,15 @@ export default function App() {
       {view === 'matrix' && <Matrix items={items} onOpen={setEditing} />}
       {view === 'review' && <Review items={items} actor={actor} setActor={setActor}
         onOpen={setEditing} onRenew={doRenew}
-        act={next => setItems(next)} say={say} />}
+        act={next => setItems(next)} say={say}
+        kevResult={kevResult} kevBusy={kevBusy} onKevCheck={runKevCheck} />}
       {view === 'import' && <Import items={items} actor={actor}
-        onAdd={rows => { setItems(prev => [...rows, ...prev]); say(`${rows.length} record(s) imported as unverified — approval not verified.`); setView('register'); }} />}
+        onAdd={rows => { const { items: next, purgedSamples } = addRealRecords(items, rows);
+          setItems(next);
+          say(`${rows.length} record(s) imported as unverified — approval not verified.${purgedSamples ? ` ${purgedSamples} SAMPLE record(s) purged.` : ''}`);
+          setView('register'); }} />}
       {view === 'vault' && <Vault items={items} actor={actor} setActor={setActor}
+        kevResult={kevResult} kevBusy={kevBusy} onKevCheck={runKevCheck}
         notify={notify} setNotify={async v => { setNotify(v); say(await syncNotifications(items, v, true)); }}
         onReplace={rows => { setItems(rows); say('Register restored from backup.'); }}
         onClearSamples={() => { setItems(prev => prev.filter(x => !x.sample)); say('Samples cleared.'); }}
@@ -210,7 +259,8 @@ export default function App() {
 
       {editing && <Editor w={editing} all={items} actor={actor}
         onClose={() => setEditing(null)}
-        onSave={w => { upsert(w); setEditing(null); say(`Saved ${w.id}.`); }}
+        onSave={w => { const purged = upsert(w); setEditing(null);
+          say(`Saved ${w.id}.${purged ? ` ${purged} SAMPLE record(s) purged (first real record).` : ''}`); }}
         onDelete={id => { remove(id); setEditing(null); }}
         onRenew={w => { setEditing(null); doRenew(w); }}
         act={next => { setItems(next); setEditing(next.find(x => x.id === editing.id) ?? null); }} />}
@@ -241,6 +291,7 @@ function LedgerRow({ w, all, onOpen, onDossier }: {
         <div className="entry-top">
           <span className="mono id">{w.id}</span>
           {w.sample && <span className="sample-tag">SAMPLE</span>}
+          {!!w.kevCveIds?.length && <span className="kev-tag">KEV {w.kevCveIds.join(', ')}</span>}
           {flags.length > 0 && <span className={`flagcount sev${flags[0].severity}`}>⚑ {flags.length} lint</span>}
         </div>
         <h3>{w.title || '(untitled exception)'}</h3>
@@ -252,9 +303,9 @@ function LedgerRow({ w, all, onOpen, onDossier }: {
         </div>
       </div>
       <div className="riskcell">
-        <span className={`risk risk-${riskLevel(res)}`}>{res}</span>
-        <span className="muted small">residual<br />{w.riskScored === false
-          ? 'not scored yet (placeholder)' : `${riskLevel(res)} · inherent ${inherentScore(w)}`}</span>
+        <span className={`risk risk-${riskLevel(res)}`}>{res ?? '?'}</span>
+        <span className="muted small">residual<br />{res === null
+          ? 'unknown — not scored' : `${riskLevel(res)} · inherent ${riskText(inherentScore(w))}`}</span>
       </div>
       <div className="expirycell">
         <span className="mono">{w.expiryDate || '—'}</span>
@@ -267,8 +318,11 @@ function LedgerRow({ w, all, onOpen, onDossier }: {
 
 function Matrix({ items, onOpen }: { items: Waiver[]; onOpen: (w: Waiver) => void }) {
   const open = items.filter(w => !['closed', 'rejected'].includes(effectiveStatus(w)));
-  const cell = (l: number, i: number) => open.filter(w =>
-    clamp15(w.residualLikelihood) === l && clamp15(w.residualImpact) === i);
+  const known = open.filter(w => residualScore(w) !== null);
+  const unknown = open.filter(w => residualScore(w) === null);
+  const sampleOpen = open.filter(w => w.sample).length;
+  const cell = (l: number, i: number) => known.filter(w =>
+    clamp15(w.residualLikelihood ?? 0) === l && clamp15(w.residualImpact ?? 0) === i);
   return (
     <main>
       <h2 className="view-title">Residual risk matrix</h2>
@@ -294,15 +348,53 @@ function Matrix({ items, onOpen }: { items: Waiver[]; onOpen: (w: Waiver) => voi
         <div className="matrix-x">Impact → (5 at right)</div>
       </div>
       <p className="muted small">Bands: low &lt;6 · medium 6–11 · high 12–19 · critical ≥20.
-        {open.length} open entr{open.length === 1 ? 'y' : 'ies'} plotted.</p>
+        {' '}{known.length} open entr{known.length === 1 ? 'y' : 'ies'} plotted
+        {sampleOpen ? ` (including ${sampleOpen} labelled SAMPLE)` : ''}.</p>
+      {unknown.length > 0 && <div className="unknown-tray">
+        <strong>Risk unknown — not plotted</strong> (missing inputs are never
+        shown as low/zero): {unknown.map(w => (
+          <button key={w.id} className="mtoken" title={`${w.id} — ${w.title}`}
+            onClick={() => onOpen(w)}>{w.id.replace('EXC-', '')}{w.sample ? ' SAMPLE' : ''}</button>))}
+      </div>}
     </main>
   );
 }
 
-function Review({ items, actor, setActor, onOpen, onRenew, act, say }: {
+function KevPanel({ items, kevResult, kevBusy, onKevCheck }: {
+  items: Waiver[]; kevResult: KevCheckResult | null; kevBusy: boolean;
+  onKevCheck: (force?: boolean) => void;
+}) {
+  const withCve = items.filter(w => !w.sample && extractCveIds(w).length);
+  const flagged = items.filter(w => w.kevCveIds?.length);
+  return (
+    <section className="card kev-panel">
+      <h3>CISA Known Exploited Vulnerabilities (KEV) check</h3>
+      <p className="muted small">User-initiated only — this is the one place WaiverDesk
+        uses the network besides evidence-link checks. It fetches the public CISA KEV
+        feed (cached 24h on-device) and matches CVE ids in your waiver records.
+        A match reopens/flags the waiver for re-approval; a non-match or a failed
+        fetch (unknown) never approves anything. {withCve.length} real waiver(s) mention a CVE.</p>
+      <div className="row">
+        <button className="btn" disabled={kevBusy} onClick={() => onKevCheck(false)}>
+          {kevBusy ? 'Checking KEV…' : 'Check KEV now'}</button>
+        <button className="btn ghost" disabled={kevBusy} onClick={() => onKevCheck(true)}>
+          Force fresh fetch</button>
+      </div>
+      {kevResult && <p className={kevResult.status === 'unknown' ? 'error' : 'muted'} role="status">
+        {kevResult.detail}</p>}
+      {flagged.length > 0 && <p className="muted small">Currently KEV-flagged:
+        {' '}{flagged.map(w => `${w.id} (${w.kevCveIds!.join(', ')}, checked ${w.kevCheckedAt ?? 'unknown'})`).join(' · ')}</p>}
+    </section>
+  );
+}
+
+function Review({ items, actor, setActor, onOpen, onRenew, act, say,
+  kevResult, kevBusy, onKevCheck }: {
   items: Waiver[]; actor: string; setActor: (s: string) => void;
   onOpen: (w: Waiver) => void; onRenew: (w: Waiver) => void;
   act: (next: Waiver[]) => void; say: (m: string) => void;
+  kevResult: KevCheckResult | null; kevBusy: boolean;
+  onKevCheck: (force?: boolean) => void;
 }) {
   const agenda = reviewAgenda(items);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
@@ -315,12 +407,18 @@ function Review({ items, actor, setActor, onOpen, onRenew, act, say }: {
       <label className="field inline">Acting as (recorded in history; identity not verified)
         <input value={actor} onChange={e => setActor(e.target.value)} placeholder="Your name / role" />
       </label>
+      <KevPanel items={items} kevResult={kevResult} kevBusy={kevBusy} onKevCheck={onKevCheck} />
+      <p className="muted small">Overdue digest: {overdueDigest(items).entries.length} overdue
+        open exception(s) in the real register — export the escalation list from Vault
+        (Markdown/CSV, secrets redacted, samples excluded).</p>
       {agenda.length === 0 && <div className="empty"><div className="empty-stamp ok">NO FLAGS</div>
         <p>No configured lint rules triggered on the current register.</p></div>}
       {agenda.map(({ waiver: w, flags }) => (
         <article key={w.id} className="agenda-card">
           <div className="entry-top"><span className="mono id">{w.id}</span>
-            {w.sample && <span className="sample-tag">SAMPLE</span>}<Stamp w={w} /></div>
+            {w.sample && <span className="sample-tag">SAMPLE</span>}
+            {!!w.kevCveIds?.length && <span className="kev-tag">KEV {w.kevCveIds.join(', ')}</span>}
+            <Stamp w={w} /></div>
           <h3>{w.title}</h3>
           <ul className="flags">
             {flags.map(f => <li key={f.code + f.label} className={`flag sev${f.severity}`}>
@@ -363,40 +461,14 @@ function Import({ items, actor, onAdd }: {
     if (!rows.length) { setPreview(null); setError('No rows recognised. Expected a header row with columns like id, policy/control, reason, owner, requester, approver, granted, expires, compensating controls — as CSV or a Markdown pipe table.'); return; }
     setPreview({ kind, rows });
   };
-  const existingIds = new Set(items.map(w => w.id));
-  const seenInFile = new Set<string>();
-  const fresh = (preview?.rows ?? []).filter(r => {
-    if (r.id && (existingIds.has(r.id) || seenInFile.has(r.id))) return false;
-    if (r.id) seenInFile.add(r.id);
-    return true;
-  });
-  const dupes = (preview?.rows.length ?? 0) - fresh.length;
+  const existingIds = new Set(items.filter(w => !w.sample).map(w => w.id));
+  const { fresh, duplicates: dupes } = dedupeImportRows(preview?.rows ?? [], items);
   const unscored = fresh.filter(r => [r.inherentLikelihood, r.inherentImpact,
     r.residualLikelihood, r.residualImpact].some(v => v === null)).length;
 
   const commit = () => {
-    if (!preview) return;
-    let pool = [...items];
-    const made: Waiver[] = fresh.map(r => {
-      const scored = [r.inherentLikelihood, r.inherentImpact,
-        r.residualLikelihood, r.residualImpact].every(v => v !== null);
-      const w = newWaiver({
-        id: r.id || nextRegisterId(pool), title: r.title, policyRef: r.policyRef,
-        assetScope: r.assetScope, reason: r.reason, riskOwner: r.riskOwner,
-        requester: r.requester, approver: r.approver, grantedDate: r.grantedDate,
-        expiryDate: r.expiryDate, compensatingControls: r.compensatingControls,
-        status: r.status, notes: r.notes, evidenceLinks: r.evidenceLinks,
-        outcome: r.outcome, renewalOf: r.renewalOf,
-        inherentLikelihood: r.inherentLikelihood ?? 3, inherentImpact: r.inherentImpact ?? 3,
-        residualLikelihood: r.residualLikelihood ?? 2, residualImpact: r.residualImpact ?? 3,
-        riskScored: scored,
-        history: [{ at: new Date().toISOString(), actor: actor || 'Import',
-          note: `Imported from ${preview.kind} register. Approval NOT verified — imported status/dates taken as recorded, nothing invented.${scored ? '' : ' Risk scores were not in the source; placeholder scores need assessing.'}` }],
-      });
-      pool = [w, ...pool];
-      return w;
-    });
-    onAdd(made);
+    if (!preview || !fresh.length) return;
+    onAdd(importRowsToWaivers(fresh, items, actor, preview.kind));
   };
 
   return (
@@ -419,7 +491,7 @@ function Import({ items, actor, onAdd }: {
       {preview && (
         <section className="preview">
           <h3>Dry-run preview — {preview.kind}, {preview.rows.length} row(s)
-            {dupes > 0 && `, ${dupes} duplicate id(s) will be skipped`}</h3>
+            {dupes > 0 && `, ${dupes} duplicate(s) will be skipped (re-import adds nothing twice)`}</h3>
           <div className="table-scroll"><table>
             <thead><tr><th>ID</th><th>Title / policy</th><th>Owner</th><th>Approver</th><th>Granted</th><th>Expires</th><th>Status</th></tr></thead>
             <tbody>{preview.rows.map((r, i) => (
@@ -429,8 +501,10 @@ function Import({ items, actor, onAdd }: {
                 <td className="mono">{r.grantedDate || '—'}</td><td className="mono">{r.expiryDate || '—'}</td>
                 <td>{r.status}</td></tr>))}
             </tbody></table></div>
-          {unscored > 0 && <p className="muted small">{unscored} row(s) carry no risk scores — they will be
-            flagged “Risk not scored yet” rather than given invented scores.</p>}
+          {unscored > 0 && <p className="muted small">{unscored} row(s) have missing/invalid risk
+            inputs — risk will read <strong>unknown</strong> (not low, not zero) until assessed.</p>}
+          {items.some(w => w.sample) && fresh.length > 0 && <p className="muted small">
+            Importing real records will purge the fictional SAMPLE records.</p>}
           <button className="btn primary" disabled={!fresh.length} onClick={commit}>
             Import {fresh.length} record(s)</button>
         </section>
@@ -440,9 +514,11 @@ function Import({ items, actor, onAdd }: {
 }
 
 function Vault({ items, actor, setActor, notify, setNotify, onReplace, onClearSamples,
-  onClearAll, onDossierAll, say }: {
+  onClearAll, onDossierAll, say, kevResult, kevBusy, onKevCheck }: {
   items: Waiver[]; actor: string; setActor: (s: string) => void;
   notify: boolean; setNotify: (v: boolean) => void;
+  kevResult: KevCheckResult | null; kevBusy: boolean;
+  onKevCheck: (force?: boolean) => void;
   onReplace: (rows: Waiver[]) => void; onClearSamples: () => void;
   onClearAll: () => void; onDossierAll: () => void; say: (m: string) => void;
 }) {
@@ -460,12 +536,18 @@ function Vault({ items, actor, setActor, notify, setNotify, onReplace, onClearSa
         <div className="row">
           <button className="btn" onClick={() => download('waiverdesk-register.csv', toCsv(items), 'text/csv')}>CSV register</button>
           <button className="btn" onClick={() => download('waiverdesk-backup.json',
-            JSON.stringify({ app: 'WaiverDesk', version: 1, exportedAt: new Date().toISOString(), items }, null, 2),
-            'application/json')}>JSON backup</button>
+            serializeBackup(items), 'application/json')}>JSON backup</button>
+          <button className="btn" onClick={() => download('waiverdesk-overdue-digest.md',
+            overdueDigestMarkdown(items), 'text/markdown')}>Overdue digest (Markdown)</button>
+          <button className="btn" onClick={() => download('waiverdesk-overdue-digest.csv',
+            overdueDigestCsv(items), 'text/csv')}>Overdue digest (CSV)</button>
           <button className="btn" onClick={onDossierAll}>Printable dossier (full register)</button>
         </div>
-        <p className="muted small">CSV export neutralizes spreadsheet formula injection. History is
-          append-only in the app: corrections are new history entries, never silent edits.</p>
+        <p className="muted small">CSV/digest exports redact obvious secrets, strip
+          non-http(s) evidence links, neutralize spreadsheet formula injection, label
+          SAMPLE rows (digest excludes them), and export unknown risk blank — never 0.
+          JSON backup is your private restore file (not redacted, so it round-trips) —
+          keep it private. History is append-only in the app.</p>
       </section>
       <section className="card">
         <h3>Restore</h3>
@@ -473,20 +555,13 @@ function Vault({ items, actor, setActor, notify, setNotify, onReplace, onClearSa
         <input ref={fileRef} type="file" accept=".json" hidden onChange={async e => {
           const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
           try {
-            const data = JSON.parse(await f.text());
-            // Accept WaiverDesk backups and pre-rename WaiverLedger ones.
-            if (!Array.isArray(data) && data.app && !['WaiverDesk', 'WaiverLedger'].includes(data.app))
-              throw new Error('other app');
-            const rows = Array.isArray(data) ? data : data.items;
-            if (!Array.isArray(rows)) throw new Error('no items');
-            const clean = dedupeWaivers(rows.map(sanitizeWaiver)
-              .filter((w): w is Waiver => w !== null));
-            if (!clean.items.length) throw new Error('no valid records');
-            if (!confirm(`Replace the current register (${items.length} record(s)) with ${clean.items.length} restored record(s)${clean.dropped ? ` (${clean.dropped} duplicate/invalid dropped)` : ''}? Export a backup first if unsure.`)) return;
+            const clean = parseBackup(await f.text());
+            if (!confirm(`Replace the current register (${items.length} record(s)) with ${clean.items.length} restored record(s)${clean.dropped ? ` (${clean.dropped} duplicate/invalid dropped)` : ''}${clean.purgedSamples ? ` (${clean.purgedSamples} SAMPLE purged — backup contains real records)` : ''}? Export a backup first if unsure.`)) return;
             onReplace(clean.items);
           } catch { say('That file is not a WaiverDesk (or former WaiverLedger) backup.'); }
         }} />
       </section>
+      <KevPanel items={items} kevResult={kevResult} kevBusy={kevBusy} onKevCheck={onKevCheck} />
       <section className="card">
         <h3>Expiry alerts</h3>
         <label><input type="checkbox" checked={notify} onChange={e => setNotify(e.target.checked)} />
@@ -497,7 +572,10 @@ function Vault({ items, actor, setActor, notify, setNotify, onReplace, onClearSa
       <section className="card">
         <h3>Privacy &amp; honest limits</h3>
         <ul className="muted">
-          <li>Local-first, no login, no account, no network calls. Data stays on this device unless you export it.</li>
+          <li>Local-first, no login, no account. No network calls except the two
+            checks you press yourself: evidence-link liveness (sends that URL a
+            HEAD/GET) and the CISA KEV feed fetch (no register data is sent).
+            Data otherwise stays on this device unless you export it.</li>
           <li>Approval recorded here is a <strong>record</strong>, not verified identity or an e-signature.</li>
           <li>Lint flags prompt human review; they are not compliance advice and a clean register is not “audit-ready”.</li>
           <li>Anyone with the unlocked device can edit the register. History timestamps are system UTC; granted/expiry dates are local calendar dates as entered.</li>
@@ -513,7 +591,7 @@ function Vault({ items, actor, setActor, notify, setNotify, onReplace, onClearSa
 }
 
 const MATERIAL = ['title', 'policyRef', 'assetScope', 'reason', 'compensatingControls',
-  'expiryDate', 'residualLikelihood', 'residualImpact'] as const;
+  'expiryDate', 'residualLikelihood', 'residualImpact', 'cveIds'] as const;
 
 function Editor({ w: initial, all, actor, onClose, onSave, onDelete, onRenew, act }: {
   w: Waiver; all: Waiver[]; actor: string; onClose: () => void;
@@ -522,7 +600,9 @@ function Editor({ w: initial, all, actor, onClose, onSave, onDelete, onRenew, ac
 }) {
   const [w, setW] = useState(initial);
   const [error, setError] = useState('');
-  useEffect(() => { setW(initial); setError(''); }, [initial]);
+  const [evidenceChecks, setEvidenceChecks] = useState<EvidenceCheck[] | null>(null);
+  const [checkingEvidence, setCheckingEvidence] = useState(false);
+  useEffect(() => { setW(initial); setError(''); setEvidenceChecks(null); }, [initial]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -538,7 +618,12 @@ function Editor({ w: initial, all, actor, onClose, onSave, onDelete, onRenew, ac
       setError('Expiry date is before the granted date. Fix the dates before saving.'); return;
     }
     setError('');
-    let out = { ...w, riskScored: true, updatedAt: new Date().toISOString() };
+    const cleanEvidence = sanitizeEvidenceLinks(w.evidenceLinks);
+    const stripped = w.evidenceLinks.split(/\n+/).map(x => x.trim()).filter(Boolean).length
+      - evidenceLinkList({ evidenceLinks: cleanEvidence }).length;
+    if (stripped > 0) setError(`${stripped} evidence line(s) stripped — only http/https URLs are kept (javascript:/data:/file: etc. are rejected). Saved without them.`);
+    let out = { ...w, evidenceLinks: cleanEvidence, riskScored: riskKnown(w),
+      updatedAt: new Date().toISOString() };
     const materialEdit = initial.status === 'approved' && MATERIAL.some(k => initial[k] !== w[k]);
     if (materialEdit) out = { ...out, needsReapproval: true,
       history: [...out.history, { at: new Date().toISOString(), actor: actor || '—',
@@ -559,14 +644,17 @@ function Editor({ w: initial, all, actor, onClose, onSave, onDelete, onRenew, ac
   );
   const Risk = (label: string, k: 'inherentLikelihood' | 'inherentImpact' | 'residualLikelihood' | 'residualImpact') => (
     <label className="field">{label}
-      <select value={w[k]} onChange={e => set(k, Number(e.target.value) as never)}>
+      <select value={w[k] ?? ''} onChange={e => set(k,
+        (e.target.value === '' ? null : Number(e.target.value)) as never)}>
+        <option value="">unknown</option>
         {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n}</option>)}
       </select></label>
   );
   const decide = (fn: (x: Waiver) => Waiver) => {
     if (!actor.trim()) { setError('Set your name (actor) in Review or Vault first — decisions are recorded with who made them.'); return; }
     setError('');
-    act(all.map(x => x.id === w.id ? fn({ ...x, ...w, riskScored: true }) : x));
+    act(all.map(x => x.id === w.id ? fn({ ...x, ...w, riskScored: riskKnown(w),
+      evidenceLinks: sanitizeEvidenceLinks(w.evidenceLinks) }) : x));
   };
 
   return (
@@ -598,18 +686,39 @@ function Editor({ w: initial, all, actor, onClose, onSave, onDelete, onRenew, ac
           {Risk('Residual likelihood', 'residualLikelihood')}
           {Risk('Residual impact', 'residualImpact')}
         </div>
-        <p className="muted small">Inherent {inherentScore(w)} ({riskLevel(inherentScore(w))}) →
-          residual {residualScore(w)} ({riskLevel(residualScore(w))}). Scores are yours;
-          the app flags implausible combinations, it does not score for you.</p>
+        <p className="muted small">Inherent {riskText(inherentScore(w))} →
+          residual {riskText(residualScore(w))}. Missing inputs read unknown —
+          never low or zero. Scores are yours; the app flags implausible
+          combinations, it does not score for you.</p>
+        {F('CVE ids (for CISA KEV matching)', 'cveIds', 'text', 'CVE-2026-12345')}
+        {!!w.kevCveIds?.length && <p className="error" role="status">KEV-flagged:
+          {' '}{w.kevCveIds.join(', ')} (source {w.kevSource ?? 'CISA KEV'},
+          checked {w.kevCheckedAt ?? 'unknown'}) — reopened for re-approval.</p>}
         <div className="grid2">
           <label className="field">Status (prefer the decision buttons below — they record actor + date)
             <select value={w.status} onChange={e => set('status', e.target.value as Status)}>
               {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
             </select></label>
-          <label className="field">Evidence links (one per line)
+          <label className="field">Evidence links (one http/https URL per line; other schemes are stripped)
             <textarea rows={2} placeholder="https://…" value={w.evidenceLinks}
               onChange={e => set('evidenceLinks', e.target.value)} /></label>
         </div>
+        <div className="row">
+          <button className="btn small" disabled={checkingEvidence}
+            onClick={async () => { setCheckingEvidence(true);
+              try { setEvidenceChecks(await checkEvidenceLinks(w)); }
+              finally { setCheckingEvidence(false); } }}>
+            {checkingEvidence ? 'Checking evidence links…' : 'Check evidence links (HEAD/GET)'}</button>
+          <span className="muted small">User-initiated network check. Live, unreachable
+            or unknown — a reachable link never approves this waiver.</span>
+        </div>
+        {evidenceChecks !== null && (evidenceChecks.length === 0
+          ? <p className="muted small">No valid http/https evidence links to check — liveness unknown, not a pass.</p>
+          : <ul className="flags">{evidenceChecks.map(c => (
+              <li key={c.url} className={`flag sev${c.status === 'live' ? 1 : 2}`}>
+                <strong>{c.status}</strong> — {c.url}
+                {c.httpStatus ? ` (HTTP ${c.httpStatus})` : ''}, checked {c.checkedAt}. {c.detail}</li>))}
+            </ul>)}
         <label className="field">Notes
           <textarea rows={2} value={w.notes} onChange={e => set('notes', e.target.value)} /></label>
 
@@ -624,7 +733,8 @@ function Editor({ w: initial, all, actor, onClose, onSave, onDelete, onRenew, ac
           {!isNew && <>
             <button className="btn" onClick={() => {
               if (!actor.trim()) { setError('Set your name (actor) in Review or Vault first — decisions are recorded with who made them.'); return; }
-              const merged = { ...w, riskScored: true };
+              const merged = { ...w, riskScored: riskKnown(w),
+                evidenceLinks: sanitizeEvidenceLinks(w.evidenceLinks) };
               const warns = [
                 merged.approver.trim() && merged.requester.trim()
                   && merged.approver.trim().toLowerCase() === merged.requester.trim().toLowerCase()
@@ -683,27 +793,29 @@ function Dossier({ items, all, onClose }: { items: Waiver[]; all: Waiver[]; onCl
           return (
             <article key={w.id} className="dossier-entry">
               <div className="entry-top"><span className="mono id">{w.id}</span><Stamp w={w} />
-                {w.sample && <span className="sample-tag">SAMPLE</span>}</div>
-              <h3>{w.title}</h3>
+                {w.sample && <span className="sample-tag">SAMPLE</span>}
+                {!!w.kevCveIds?.length && <span className="kev-tag">KEV {w.kevCveIds.join(', ')}</span>}</div>
+              <h3>{redactSecrets(w.title)}</h3>
               <table className="dossier-table"><tbody>
                 {[['Policy / control', w.policyRef], ['Asset / scope', w.assetScope],
                   ['Reason', w.reason], ['Risk owner', w.riskOwner], ['Requester', w.requester],
                   ['Approver', w.approver], ['Granted', w.grantedDate], ['Expiry', w.expiryDate],
                   ['Compensating controls', w.compensatingControls],
-                  ['Risk', `inherent ${inherentScore(w)} → residual ${residualScore(w)} (${riskLevel(residualScore(w))})`],
+                  ['Risk', `inherent ${riskText(inherentScore(w))} → residual ${riskText(residualScore(w))}`],
+                  ['CVE ids', extractCveIds(w).join(', ') || '—'],
+                  ['CISA KEV', w.kevCveIds?.length
+                    ? `MATCH ${w.kevCveIds.join(', ')} (source ${w.kevSource ?? 'CISA KEV'}, checked ${w.kevCheckedAt ?? 'unknown'}) — re-approval required`
+                    : 'no match recorded (not a pass — run a KEV check in Review/Vault)'],
                   ['Status', effectiveStatus(w) + (w.outcome ? ` (${w.outcome})` : '')],
                   ['Renewal of', w.renewalOf || '—'],
                   ['Notes', w.notes || '—']].map(([k, v]) => (
-                  <tr key={k}><th>{k}</th><td>{v || '—'}</td></tr>))}
-                <tr><th>Evidence</th><td>{w.evidenceLinks.trim()
-                  ? w.evidenceLinks.split(/\n+/).map((link, i) => {
-                      const url = link.trim();
-                      // Only http(s) becomes a link; anything else stays inert text.
-                      return /^https?:\/\//i.test(url)
-                        ? <span key={i}><a href={url} target="_blank" rel="noreferrer">{url}</a><br /></span>
-                        : <span key={i}>{url}<br /></span>;
-                    })
-                  : '—'}</td></tr>
+                  <tr key={k}><th>{k}</th><td>{redactSecrets(v || '—')}</td></tr>))}
+                <tr><th>Evidence</th><td>{evidenceLinkList(w).length
+                  ? evidenceLinkList(w).map((url, i) => (
+                      // Only sanitized http(s) URLs reach here; display redacts
+                      // any token in the query string.
+                      <span key={i}><a href={url} target="_blank" rel="noreferrer">{redactSecrets(url)}</a><br /></span>))
+                  : '— (no valid http/https evidence link; liveness unknown)'}</td></tr>
               </tbody></table>
               {flags.length > 0 && <ul className="flags">
                 {flags.map(f => <li key={f.code + f.label} className={`flag sev${f.severity}`}>

@@ -13,25 +13,21 @@ is governing.**
 
 ## Download & install
 
-**Direct downloads (v0.1.0, no sign-in needed):**
+**Direct downloads (v0.3.0, no sign-in needed):**
 
-- **Android:** [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/modeldocket-v0.1.0/app-debug.apk)
-- **Windows:** [ModelDocket_0.1.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/modeldocket-v0.1.0/ModelDocket_0.1.0_x64-setup.exe)
-  (or the [MSI](https://github.com/Adventureronline/SaaS-Apps/releases/download/modeldocket-v0.1.0/ModelDocket_0.1.0_x64_en-US.msi))
+- **Android:** [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/modeldocket-v0.3.0/app-debug.apk)
+- **Windows:** [ModelDocket_0.3.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/modeldocket-v0.3.0/ModelDocket_0.3.0_x64-setup.exe)
+  (or the [MSI](https://github.com/Adventureronline/SaaS-Apps/releases/download/modeldocket-v0.3.0/ModelDocket_0.3.0_x64_en-US.msi))
 
-Release page: https://github.com/Adventureronline/SaaS-Apps/releases/tag/modeldocket-v0.1.0
+Release page: https://github.com/Adventureronline/SaaS-Apps/releases/tag/modeldocket-v0.3.0
 Installers are unsigned (free-only campaign): Windows SmartScreen →
 *More info → Run anyway*; Android → allow "install unknown apps".
 
-> The source in this folder is ahead of the v0.1.0 installers (deep audit
-> 2026-12-26: realistic labelled samples, lookup/input fixes, lint parity in
-> the companion API). The installers above are still v0.1.0 until the next
-> release is built.
-
 ## How it works (the whole job)
 
-1. **Catalogue** each AI model you use — live Hugging Face lookup, a manual
-   card, bulk ID paste, or CSV/JSON import with dry-run preview.
+1. **Catalogue** each AI model you use — live Hugging Face lookup, live
+   OpenRouter provider catalogue with pricing, a manual card, bulk ID paste,
+   or CSV/JSON import with dry-run preview.
 2. **Name an owner**, what it is for, who approved it, and a review date.
 3. **Work the Review tab** — governance warnings, worst first.
 
@@ -58,21 +54,43 @@ click; sample cards carry no download counts rather than stale ones.
   Bulk mode: paste a list of IDs/URLs (max 25 per run, stated), preview,
   catalogue; duplicates already in the cabinet are skipped and counted.
   Unknown/private models return an honest error; nothing is invented.
+- **Live OpenRouter catalogue & pricing (v0.3.0):** fetch
+  `openrouter.ai/api/v1/models` (no key), search provider models, and
+  register one with prompt/completion pricing per 1M tokens, context length
+  and expiration/EOL date where published — always with source + checked-at.
+  OpenRouter publishes no licence, so those cards start licence **unknown**
+  (flagged, never a pass) until you verify provider terms. A failed fetch
+  shows pricing as unknown, never zero.
+- **Live re-check diff:** "Re-check live" on a card re-fetches Hugging Face
+  or OpenRouter and shows what changed since the last check (licence, gated,
+  downloads, likes, pricing, EOL date) on the card and in its history;
+  unknown new values never overwrite known facts, and a failed check keeps
+  the old values labelled stale.
+- **Deprecation/EOL tracking:** a deprecation date field (prefilled from
+  OpenRouter expiration) with warnings 90 days out and after it passes.
 - **Governance lint:** no owner, no purpose, unapproved model touching
   confidential/personal/sensitive data, approved with no approver or with an
   unverified imported approval, missing/invalid/overdue review date,
-  unknown/unrecognised or restrictive licence (non-commercial, OpenRAIL,
-  Llama/Gemma community terms, proprietary, copyleft…), high-risk use
+  licence by distinct class — **permissive / copyleft** (GPL/MPL/CC-BY-SA:
+  commercial use generally allowed with share-alike duties, *not*
+  non-commercial) **/ non-commercial / proprietary** (incl. Llama/Gemma
+  provider terms) **/ restrictive** (OpenRAIL, no-derivatives) **/ unknown**
+  (never passes) — deprecation approaching/past, upstream changed since
+  last check, high-risk use
   (hiring/candidate screening, credit, health, biometrics…) without
   documented human oversight, unpinned version, stale upstream, duplicates,
   unknown deployment. Review agenda ordered by severity.
 - **Risk tier badge:** use-case × data sensitivity × autonomy heuristic —
   labelled as such, **not a compliance score or legal advice**.
 - **Import/export:** CSV/JSON import with dry-run preview (imported approvals
-  recorded as *not verified* until you tick verification on the card), CSV
-  export (formula-injection neutralized, downloads/likes/sample flags
-  round-trip), JSON backup/restore (validated, confirms before replacing),
-  printable model dossier + full inventory.
+  recorded as *not verified* until you tick verification on the card;
+  re-importing the same file dedupes by HF/OpenRouter ID or name+provider),
+  CSV export and JSON backup containing **real entries only** (SAMPLE cards
+  excluded; first real entry auto-clears samples, and samples never count
+  in register totals), formula-injection neutralized, pasted API keys/tokens
+  redacted, unsafe (`javascript:`/`data:`) links dropped, backup restore
+  round-trips (old bare-array backups still restore), printable dossier +
+  full inventory (samples labelled).
 - **Review alerts** 30/14/7/1 days before review dates (Android local
   notifications, web fallback while open), opt-in labelled samples, no login.
   Approving a card requires your name set in the Vault — an approval always
@@ -97,9 +115,10 @@ file is a dated snapshot, and the app always fetches live.
 
 ## Honest limits
 
-- Public Hugging Face metadata only; ModelDocket cannot see a company's
-  private deployments or API-provider models — register those manually
-  (the GPT-4o sample card shows how).
+- Public Hugging Face + OpenRouter metadata only; ModelDocket cannot see a
+  company's private deployments, and OpenRouter pricing/licence coverage is
+  only what that catalogue publishes (no licence at all — verify provider
+  terms yourself).
 - A licence name from the Hub is a pointer, not legal advice: read the
   actual terms, especially for restrictive/community licences. Unrecognised
   licence names are flagged unknown, never assumed permissive.
@@ -115,18 +134,19 @@ file is a dated snapshot, and the app always fetches live.
 
 ```bash
 npm install
-npm test        # vitest — 27 tests
+npm test        # vitest — 35 tests
 npm run build   # tsc + vite
 node scripts/hf-proof.mjs
-cd server && pip install -r requirements-dev.txt && python -m pytest -q  # 12 tests, HF mocked
+cd server && pip install -r requirements-dev.txt && python -m pytest -q  # 17 tests, HF/OpenRouter mocked
 ```
 
 ## Stack
 
 React + TypeScript + Vite · Capacitor (Android) · Tauri/Rust (Windows) ·
-**Python + FastAPI companion API:** `server/` (Hugging Face metadata proxy
-with the same licence handling, governance-lint endpoint mirroring the app's
-rules and severities, Dockerfile with non-root user + healthcheck;
+**Python + FastAPI companion API:** `server/` (Hugging Face + OpenRouter
+metadata/pricing proxies with the same licence classes, governance-lint and
+re-check-diff endpoints mirroring the app's rules and severities, Dockerfile
+with non-root user + healthcheck;
 `server/tests/` pytest). Run API: `cd server && pip install -r
 requirements.txt && uvicorn app.main:app --reload` or
 `docker build -t modeldocket-api server` ·

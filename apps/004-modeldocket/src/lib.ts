@@ -18,6 +18,16 @@ export interface ModelEntry {
   licence: string; deployment: Deployment; reviewDate: string; sourceUrl: string;
   lastModified: string; downloads: number | null; downloadsAllTime?: number | null; likes: number | null;
   pipelineTag: string; notes: string; sample?: boolean;
+  /** Provider deprecation / end-of-life date (YYYY-MM-DD), '' = none known. */
+  deprecationDate: string;
+  gated?: boolean;
+  /** OpenRouter model id (e.g. openai/gpt-4o), '' = not an OpenRouter model. */
+  providerModelId: string;
+  /** Live pricing, USD per 1M tokens; null = unknown (never shown as 0). */
+  pricePromptPer1M: number | null; priceCompletionPer1M: number | null;
+  priceSource: string; priceCheckedAt: string;
+  /** Last live re-check (HF/OpenRouter) and what changed since the one before. */
+  liveCheckedAt: string; checkDiff: string[]; liveCheckError: string;
   history: HistoryEvent[]; createdAt: string; updatedAt: string;
 }
 
@@ -60,11 +70,24 @@ export function riskTier(m: Pick<ModelEntry, 'purpose' | 'dataSensitivity' | 'au
 }
 export const TIER_ORDER: Record<RiskTier, number> = { critical: 0, high: 1, moderate: 2, low: 3 };
 
-const RESTRICTIVE = /(^|[-_ /])(nc|noncommercial|non-commercial|nd|no-derivatives|research-only|gpl|agpl|lgpl|mpl|cc-by-nc|cc-by-nd|cc-by-sa|openrail|proprietary|commercial|llama|gemma)/i;
-const PERMISSIVE = /^(apache|mit|bsd|isc|cc0|cc-by($|-)|unlicense|zlib|python|postgresql|ofl|artistic)/i;
-export function licenceClass(licence: string): 'permissive' | 'restrictive' | 'unknown' {
+export type LicenceClass = 'permissive' | 'copyleft' | 'non-commercial' | 'proprietary' | 'restrictive' | 'unknown';
+const NON_COMMERCIAL = /(^|[-_ /])(nc|noncommercial|non-commercial)([-_ /0-9.]|$)|research-only/;
+const COPYLEFT = /(^|[-_ /])(a?gpl|lgpl|mpl|epl|eupl|cddl)([-_ /0-9.]|$)|cc-by-sa|share-?alike/;
+const PROPRIETARY = /(^|[-_ /])(proprietary|llama|gemma)([-_ /0-9.]|$)|(^|[-_ /])commercial([-_ /0-9.]|$)/;
+const RESTRICTIVE = /(^|[-_ /])(nd|no-derivatives|openrail)/;
+const PERMISSIVE = /^(apache|mit|bsd|isc|cc0|cc-by($|-)|unlicense|zlib|python|postgresql|ofl|artistic|boost|bsl)/;
+/**
+ * Licence classes are distinct on purpose: copyleft (GPL/MPL/CC-BY-SA) allows
+ * commercial use with share-alike obligations — it is NOT non-commercial and
+ * NOT proprietary. Order matters for dual/compound names: the most limiting
+ * obligation wins (CC-BY-NC-SA is non-commercial first).
+ */
+export function licenceClass(licence: string): LicenceClass {
   const l = (licence || '').trim().toLowerCase();
   if (!l || ['unknown', 'other', 'none', 'custom', 'n/a'].includes(l)) return 'unknown';
+  if (NON_COMMERCIAL.test(l)) return 'non-commercial';
+  if (COPYLEFT.test(l)) return 'copyleft';
+  if (PROPRIETARY.test(l)) return 'proprietary';
   if (RESTRICTIVE.test(l)) return 'restrictive';
   if (PERMISSIVE.test(l)) return 'permissive';
   return 'unknown'; // unrecognised licence names are not assumed permissive
@@ -91,8 +114,22 @@ export function lintModel(m: ModelEntry, all: ModelEntry[], fromISO = todayISO()
     else if (d <= 30) add('review-due-soon', 'low', `Review due in ${d} day(s).`);
   }
   const lc = licenceClass(m.licence);
-  if (lc === 'unknown') add('licence-unknown', 'high', 'Licence unknown or unrecognised — commercial use not verified.');
-  if (lc === 'restrictive') add('licence-restrictive', 'high', `Restrictive licence "${m.licence}" — check commercial-use terms.`);
+  if (lc === 'unknown') add('licence-unknown', 'high', 'Licence unknown or unrecognised — commercial use not verified; unknown never passes.');
+  if (lc === 'non-commercial') add('licence-non-commercial', 'high', `Non-commercial licence "${m.licence}" — commercial use is not permitted under these terms.`);
+  if (lc === 'copyleft') add('licence-copyleft', 'medium', `Copyleft licence "${m.licence}" — commercial use is generally allowed, but share-alike obligations apply; check what must be published.`);
+  if (lc === 'proprietary') add('licence-proprietary', 'medium', `Proprietary / provider terms "${m.licence}" — use is governed by the provider's terms, not an open licence; check them.`);
+  if (lc === 'restrictive') add('licence-restrictive', 'high', `Restrictive licence "${m.licence}" — check its use restrictions before relying on it.`);
+  if (m.deprecationDate) {
+    if (!isValidISODate(m.deprecationDate))
+      add('deprecation-date-invalid', 'medium', `Deprecation/EOL date "${m.deprecationDate}" is not a valid YYYY-MM-DD date.`);
+    else {
+      const d = daysUntil(m.deprecationDate, fromISO)!;
+      if (d < 0) add('deprecation-passed', 'high', `Deprecation/EOL date passed ${-d} day(s) ago (${m.deprecationDate}) — plan migration off this model.`);
+      else if (d <= 90) add('deprecation-soon', 'medium', `Deprecation/EOL in ${d} day(s) (${m.deprecationDate}) — plan migration.`);
+    }
+  }
+  if (m.checkDiff?.length)
+    add('upstream-changed', 'medium', `Upstream changed since last check: ${m.checkDiff.join('; ')}. Review the card, then save it to acknowledge.`);
   if (isHighRiskUse(m.purpose) && !m.humanOversight.trim())
     add('high-risk-no-oversight', 'critical', 'High-risk use case with no documented human oversight.');
   if (/^(latest|main|master|stable|)$/i.test(m.version.trim()))
@@ -190,12 +227,15 @@ export function parseCsv(text: string): Record<string, string>[] {
   const head = rows[0].map(h => h.trim().toLowerCase().replace(/[\s_-]+/g, ''));
   return rows.slice(1).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
 }
-const esc = (v: unknown) => { let s = String(v ?? '');
+const esc = (v: unknown) => { let s = redactSecrets(String(v ?? ''));
   if (/^[ \t]*[=+\-@]/.test(s) && !/^-\d/.test(s.trim())) s = "'" + s;
   return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-export const CSV_COLS = ['id','name','provider','version','hfId','owner','purpose','dataSensitivity','autonomy','humanOversight','approvalStatus','approver','approvalVerified','licence','deployment','reviewDate','sourceUrl','lastModified','downloads','downloadsAllTime','likes','pipelineTag','sample','notes'] as const;
-export function toCsv(models: ModelEntry[]): string {
-  return [CSV_COLS.join(','), ...models.map(m => CSV_COLS.map(c => esc((m as any)[c])).join(','))].join('\n');
+export const CSV_COLS = ['id','name','provider','version','hfId','owner','purpose','dataSensitivity','autonomy','humanOversight','approvalStatus','approver','approvalVerified','licence','deployment','reviewDate','deprecationDate','sourceUrl','lastModified','downloads','downloadsAllTime','likes','pipelineTag','gated','providerModelId','pricePromptPer1M','priceCompletionPer1M','priceSource','priceCheckedAt','liveCheckedAt','sample','notes'] as const;
+/** Samples are excluded unless explicitly requested (and then labelled). */
+export function toCsv(models: ModelEntry[], opts: { includeSamples?: boolean } = {}): string {
+  const rows = opts.includeSamples ? models : models.filter(m => !m.sample);
+  return [CSV_COLS.join(','), ...rows.map(m => CSV_COLS.map(c =>
+    esc(c === 'sourceUrl' ? safeUrl(m.sourceUrl) : (m as any)[c])).join(','))].join('\n');
 }
 const pick = (r: Record<string, string>, keys: string[]) => { for (const k of keys) if (r[k]) return r[k]; return ''; };
 const oneOf = <T extends string>(v: string, allowed: T[], fallback: T): T =>
@@ -223,12 +263,20 @@ export function entryFromRow(r: Record<string, string>, now = new Date().toISOSt
     approvalVerified: verified ?? (approvalStatus === 'approved' || approvalStatus === 'conditional' ? false : undefined),
     licence: pick(r, ['licence', 'license']) || 'unknown',
     deployment: oneOf(pick(r, ['deployment']), ['api','self-hosted','embedded','unknown'], 'unknown'),
-    reviewDate: pick(r, ['reviewdate', 'review']), sourceUrl: pick(r, ['sourceurl', 'source', 'url']),
+    reviewDate: pick(r, ['reviewdate', 'review']),
+    deprecationDate: pick(r, ['deprecationdate', 'eoldate', 'deprecation', 'eol']),
+    sourceUrl: safeUrl(pick(r, ['sourceurl', 'source', 'url'])),
     lastModified: pick(r, ['lastmodified']),
     downloads: parseNum(pick(r, ['downloads'])),
     downloadsAllTime: parseNum(pick(r, ['downloadsalltime'])),
     likes: parseNum(pick(r, ['likes'])),
     pipelineTag: pick(r, ['pipelinetag', 'task']), sample: parseBool(pick(r, ['sample'])) || undefined,
+    gated: parseBool(pick(r, ['gated'])),
+    providerModelId: pick(r, ['providermodelid', 'openrouterid', 'openrouter']),
+    pricePromptPer1M: parseNum(pick(r, ['pricepromptper1m'])),
+    priceCompletionPer1M: parseNum(pick(r, ['pricecompletionper1m'])),
+    priceSource: pick(r, ['pricesource']), priceCheckedAt: pick(r, ['pricecheckedat']),
+    liveCheckedAt: pick(r, ['livecheckedat']), checkDiff: [], liveCheckError: '',
     notes: pick(r, ['notes', 'note']),
     history: [{ at: now, actor: 'import', action: 'Imported (approval not verified)' }],
     createdAt: now, updatedAt: now };
@@ -242,8 +290,11 @@ export const blankEntry = (now = new Date().toISOString()): ModelEntry => ({
   id: '', name: '', provider: '', version: '', hfId: '', owner: '', purpose: '',
   dataSensitivity: 'internal', autonomy: 'supervised', humanOversight: '',
   approvalStatus: 'proposed', approver: '', licence: 'unknown', deployment: 'unknown',
-  reviewDate: '', sourceUrl: '', lastModified: '', downloads: null, likes: null,
-  pipelineTag: '', notes: '', history: [], createdAt: now, updatedAt: now });
+  reviewDate: '', deprecationDate: '', sourceUrl: '', lastModified: '', downloads: null, likes: null,
+  pipelineTag: '', notes: '', providerModelId: '', pricePromptPer1M: null,
+  priceCompletionPer1M: null, priceSource: '', priceCheckedAt: '',
+  liveCheckedAt: '', checkDiff: [], liveCheckError: '',
+  history: [], createdAt: now, updatedAt: now });
 
 /** Coerce untrusted data (localStorage, JSON import/restore) into a safe entry. */
 export function normalizeEntry(raw: any, now = new Date().toISOString()): ModelEntry | null {
@@ -261,16 +312,213 @@ export function normalizeEntry(raw: any, now = new Date().toISOString()): ModelE
     approvalVerified: typeof raw.approvalVerified === 'boolean' ? raw.approvalVerified : undefined,
     licence: s(raw.licence) || 'unknown',
     deployment: oneOf(s(raw.deployment), ['api','self-hosted','embedded','unknown'], 'unknown'),
-    reviewDate: s(raw.reviewDate), sourceUrl: s(raw.sourceUrl), lastModified: s(raw.lastModified),
+    reviewDate: s(raw.reviewDate), deprecationDate: s(raw.deprecationDate),
+    sourceUrl: safeUrl(s(raw.sourceUrl)), lastModified: s(raw.lastModified),
     downloads: numOrNull(raw.downloads), downloadsAllTime: numOrNull(raw.downloadsAllTime),
     likes: numOrNull(raw.likes),
     pipelineTag: s(raw.pipelineTag), notes: s(raw.notes),
     sample: raw.sample === true || undefined,
+    gated: typeof raw.gated === 'boolean' ? raw.gated : undefined,
+    providerModelId: s(raw.providerModelId),
+    pricePromptPer1M: numOrNull(raw.pricePromptPer1M),
+    priceCompletionPer1M: numOrNull(raw.priceCompletionPer1M),
+    priceSource: s(raw.priceSource), priceCheckedAt: s(raw.priceCheckedAt),
+    liveCheckedAt: s(raw.liveCheckedAt),
+    checkDiff: Array.isArray(raw.checkDiff) ? raw.checkDiff.filter((x: unknown) => typeof x === 'string') : [],
+    liveCheckError: s(raw.liveCheckError),
     history: Array.isArray(raw.history)
       ? raw.history.filter((h: any) => h && typeof h === 'object')
           .map((h: any) => ({ at: s(h.at) || now, actor: s(h.actor) || 'unknown', action: s(h.action), note: h.note ? s(h.note) : undefined }))
       : [],
     createdAt: s(raw.createdAt) || now, updatedAt: s(raw.updatedAt) || now };
+}
+
+
+/** Only http(s) links survive import/export/render — javascript:/data: etc. are dropped. */
+export function safeUrl(url: string): string {
+  const u = (url || '').trim();
+  return /^https?:\/\/[^\s"'<>]+$/i.test(u) ? u : '';
+}
+const SECRET_PATTERNS: [RegExp, string][] = [
+  [/\bsk-or-v1-[A-Za-z0-9_-]{8,}/g, '[redacted]'],
+  [/\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}/g, '[redacted]'],
+  [/\bhf_[A-Za-z0-9]{16,}/g, '[redacted]'],
+  [/\bgh[pousr]_[A-Za-z0-9]{16,}/g, '[redacted]'],
+  [/\bAKIA[0-9A-Z]{16}\b/g, '[redacted]'],
+  [/\bBearer\s+[A-Za-z0-9._-]{12,}/gi, 'Bearer [redacted]'],
+  [/\b(api[_-]?key|access[_-]?token|secret|password)\s*[:=]\s*\S+/gi, '$1=[redacted]'],
+];
+/** Exports/backups never carry a pasted API key or token out of the register. */
+export function redactSecrets(text: string): string {
+  let out = text || '';
+  for (const [re, sub] of SECRET_PATTERNS) out = out.replace(re, sub);
+  return out;
+}
+const redactDeep = (v: any): any =>
+  typeof v === 'string' ? redactSecrets(v)
+  : Array.isArray(v) ? v.map(redactDeep)
+  : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x)]))
+  : v;
+
+/* ---------- OpenRouter live catalogue (no key) ---------- */
+export const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models';
+export interface OpenRouterModel {
+  id: string; name: string; provider: string; contextLength: number | null;
+  pricePromptPer1M: number | null; priceCompletionPer1M: number | null;
+  expirationDate: string; huggingFaceId: string;
+  source: 'OpenRouter'; checkedAt: string;
+}
+const per1M = (v: unknown): number | null => {
+  const n = typeof v === 'string' || typeof v === 'number' ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 1e6 * 1e6) / 1e6 : null; // $/token -> $/1M
+};
+/** Parse GET /api/v1/models. Junk/failure shape -> [] (unknown, never invented). */
+export function parseOpenRouterModels(json: any, checkedAt = new Date().toISOString()): OpenRouterModel[] {
+  const data = Array.isArray(json?.data) ? json.data : [];
+  return data.filter((d: any) => d && typeof d.id === 'string' && d.id.includes('/'))
+    .map((d: any) => ({
+      id: d.id, name: typeof d.name === 'string' && d.name ? d.name : d.id,
+      provider: d.id.split('/')[0],
+      contextLength: numOrNull(d.context_length),
+      pricePromptPer1M: per1M(d.pricing?.prompt),
+      priceCompletionPer1M: per1M(d.pricing?.completion),
+      expirationDate: typeof d.expiration_date === 'string' && isValidISODate(d.expiration_date.slice(0, 10))
+        ? d.expiration_date.slice(0, 10) : '',
+      huggingFaceId: typeof d.hugging_face_id === 'string' ? d.hugging_face_id : '',
+      source: 'OpenRouter' as const, checkedAt,
+    }));
+}
+export function searchOpenRouter(models: OpenRouterModel[], query: string, limit = 25): OpenRouterModel[] {
+  const q = query.trim().toLowerCase();
+  const hits = q ? models.filter(m => `${m.id} ${m.name} ${m.provider}`.toLowerCase().includes(q)) : models;
+  return hits.slice(0, limit);
+}
+export const formatPricePer1M = (v: number | null) =>
+  v === null ? 'unknown' : v === 0 ? '$0 (free)' : `$${v < 0.01 ? v.toFixed(4) : v.toFixed(2)}/1M tokens`;
+/** Prefill a register card from a live OpenRouter listing. Licence stays
+ *  'unknown' — OpenRouter does not publish one, and unknown never passes. */
+export function entryFromOpenRouter(m: OpenRouterModel, now = new Date().toISOString()): ModelEntry {
+  return { ...blankEntry(now), name: m.name, provider: m.provider, version: m.id,
+    hfId: m.huggingFaceId, providerModelId: m.id, licence: 'unknown', deployment: 'api',
+    deprecationDate: m.expirationDate, sourceUrl: safeUrl(`https://openrouter.ai/${m.id}`),
+    pricePromptPer1M: m.pricePromptPer1M, priceCompletionPer1M: m.priceCompletionPer1M,
+    priceSource: 'OpenRouter', priceCheckedAt: m.checkedAt, liveCheckedAt: m.checkedAt,
+    pipelineTag: 'text-generation',
+    notes: `Pre-filled from live OpenRouter listing (checked ${m.checkedAt.slice(0, 10)}): prompt ${formatPricePer1M(m.pricePromptPer1M)}, completion ${formatPricePer1M(m.priceCompletionPer1M)}${m.contextLength ? `, context ${m.contextLength.toLocaleString('en-US')}` : ''}. OpenRouter does not publish a licence — verify provider terms, then add owner, purpose, approval and a review date.`,
+    history: [{ at: now, actor: 'lookup', action: 'Pre-filled from live OpenRouter listing (pricing checked)' }] };
+}
+
+/* ---------- live re-check diff ---------- */
+export interface LiveSnapshot {
+  licence?: string; gated?: boolean; downloads?: number | null;
+  downloadsAllTime?: number | null; likes?: number | null; lastModified?: string;
+  pricePromptPer1M?: number | null; priceCompletionPer1M?: number | null;
+  deprecationDate?: string; source?: string;
+}
+const show = (v: unknown) => v === null || v === undefined || v === '' ? 'unknown' : String(v);
+/** What changed since the stored card. Unknown new values claim nothing. */
+export function diffLiveCheck(m: ModelEntry, snap: LiveSnapshot): string[] {
+  const diff: string[] = [];
+  const cmp = (label: string, oldV: unknown, newV: unknown) => {
+    if (newV === null || newV === undefined || newV === '' || newV === 'unknown') return;
+    if (String(oldV ?? '') !== String(newV)) diff.push(`${label}: ${show(oldV)} → ${show(newV)}`);
+  };
+  cmp('licence', m.licence, snap.licence);
+  cmp('gated', m.gated === undefined ? '' : m.gated ? 'yes' : 'no',
+      snap.gated === undefined ? undefined : snap.gated ? 'yes' : 'no');
+  cmp('downloads (30d)', m.downloads, snap.downloads);
+  cmp('downloads (all time)', m.downloadsAllTime, snap.downloadsAllTime);
+  cmp('likes', m.likes, snap.likes);
+  cmp('upstream last modified', m.lastModified?.slice(0, 10), snap.lastModified?.slice(0, 10));
+  cmp('prompt price $/1M', m.pricePromptPer1M, snap.pricePromptPer1M);
+  cmp('completion price $/1M', m.priceCompletionPer1M, snap.priceCompletionPer1M);
+  cmp('deprecation/EOL date', m.deprecationDate, snap.deprecationDate);
+  return diff;
+}
+/** Apply a successful re-check: known values overwrite, unknowns keep the old
+ *  value (labelled by the older checked-at), diff is stored for review. */
+export function applyLiveCheck(m: ModelEntry, snap: LiveSnapshot, checkedAt = new Date().toISOString()):
+  { entry: ModelEntry; diff: string[] } {
+  const diff = diffLiveCheck(m, snap);
+  const keep = <T,>(newV: T | null | undefined, oldV: T): T =>
+    newV === null || newV === undefined || newV === ('' as unknown) || newV === ('unknown' as unknown) ? oldV : newV;
+  const entry: ModelEntry = { ...m,
+    licence: keep(snap.licence, m.licence), gated: keep(snap.gated, m.gated),
+    downloads: keep(snap.downloads, m.downloads),
+    downloadsAllTime: keep(snap.downloadsAllTime, m.downloadsAllTime),
+    likes: keep(snap.likes, m.likes), lastModified: keep(snap.lastModified, m.lastModified),
+    pricePromptPer1M: keep(snap.pricePromptPer1M, m.pricePromptPer1M),
+    priceCompletionPer1M: keep(snap.priceCompletionPer1M, m.priceCompletionPer1M),
+    priceSource: snap.pricePromptPer1M != null || snap.priceCompletionPer1M != null
+      ? (snap.source || m.priceSource) : m.priceSource,
+    priceCheckedAt: snap.pricePromptPer1M != null || snap.priceCompletionPer1M != null
+      ? checkedAt : m.priceCheckedAt,
+    deprecationDate: keep(snap.deprecationDate, m.deprecationDate),
+    liveCheckedAt: checkedAt, checkDiff: diff, liveCheckError: '', updatedAt: checkedAt,
+    history: [...m.history, { at: checkedAt, actor: 'live-check',
+      action: diff.length ? `Live re-check (${snap.source || 'upstream'}): ${diff.join('; ')}`
+                          : `Live re-check (${snap.source || 'upstream'}): no changes` }] };
+  return { entry, diff };
+}
+/** A failed re-check changes no facts: old values stay, failure is recorded. */
+export function markCheckFailed(m: ModelEntry, message: string, at = new Date().toISOString()): ModelEntry {
+  return { ...m, liveCheckError: message, updatedAt: at,
+    history: [...m.history, { at, actor: 'live-check', action: `Live re-check failed (values unchanged, may be stale): ${message}` }] };
+}
+
+/* ---------- samples, dedupe, totals, backup ---------- */
+const dedupeKey = (m: ModelEntry): string =>
+  m.hfId ? `hf:${m.hfId.toLowerCase()}`
+  : m.providerModelId ? `or:${m.providerModelId.toLowerCase()}`
+  : m.provider.trim() ? `np:${m.name.trim().toLowerCase()}|${m.provider.trim().toLowerCase()}`
+  : `id:${m.id}`;
+/**
+ * Merge incoming entries into the register: duplicates (same HF id,
+ * OpenRouter id, or name+provider — incl. duplicates inside the incoming
+ * batch, so re-importing the same file adds nothing) are skipped and
+ * counted; the first real (non-sample) entry auto-clears all SAMPLE cards.
+ */
+export function mergeEntries(existing: ModelEntry[], incoming: ModelEntry[]):
+  { items: ModelEntry[]; added: number; skipped: number; samplesCleared: number } {
+  const incomingReal = incoming.some(m => !m.sample);
+  const base = incomingReal ? existing.filter(m => !m.sample) : [...existing];
+  const samplesCleared = existing.length - base.length;
+  const seen = new Set(base.map(dedupeKey));
+  const out = [...base]; let added = 0, skipped = 0;
+  for (const e of incoming) {
+    const key = dedupeKey(e);
+    if (seen.has(key)) { skipped++; continue; }
+    seen.add(key);
+    out.push({ ...e, id: e.id && !out.some(x => x.id === e.id) ? e.id : nextId(out) });
+    added++;
+  }
+  return { items: out, added, skipped, samplesCleared };
+}
+/** Register totals count real entries only; samples are reported separately. */
+export function registerStats(items: ModelEntry[], fromISO = todayISO()) {
+  const real = items.filter(m => !m.sample);
+  const active = real.filter(m => m.approvalStatus !== 'retired' && m.approvalStatus !== 'rejected');
+  return { catalogued: real.length, samples: items.length - real.length,
+    needReview: reviewAgenda(real, fromISO).length,
+    overdue: active.filter(m => m.reviewDate && (daysUntil(m.reviewDate, fromISO) ?? 0) < 0).length,
+    unowned: active.filter(m => !m.owner.trim()).length,
+    deprecating: active.filter(m => m.deprecationDate && isValidISODate(m.deprecationDate) &&
+      (daysUntil(m.deprecationDate, fromISO) ?? 999) <= 90).length };
+}
+/** JSON backup: real entries only, secrets redacted, unsafe links dropped. */
+export function makeBackup(items: ModelEntry[], exportedAt = new Date().toISOString()): string {
+  const entries = items.filter(m => !m.sample)
+    .map(m => redactDeep({ ...m, sourceUrl: safeUrl(m.sourceUrl) }));
+  return JSON.stringify({ app: 'ModelDocket', backupVersion: 2, exportedAt, entries }, null, 2);
+}
+/** Restore accepts the v2 envelope and the old bare-array backup; dedupes. */
+export function parseBackup(text: string, now = new Date().toISOString()): ModelEntry[] {
+  const data = JSON.parse(text);
+  const list = Array.isArray(data) ? data
+    : Array.isArray(data?.entries) ? data.entries : null;
+  if (!list) throw new Error('not a ModelDocket backup');
+  const entries = list.map((d: any) => normalizeEntry(d, now)).filter(Boolean) as ModelEntry[];
+  return mergeEntries([], entries).items;
 }
 
 /**
@@ -342,6 +590,7 @@ export function samples(fromISO = todayISO()): ModelEntry[] {
       purpose: 'Drafting customer support replies for agent approval', dataSensitivity: 'personal',
       autonomy: 'supervised', humanOversight: 'Agent edits and sends every reply',
       approvalStatus: 'proposed', licence: 'proprietary', deployment: 'api', reviewDate: plus(12),
+      deprecationDate: plus(60),
       pipelineTag: 'text-generation', sample: true,
       notes: 'SAMPLE scenario — API-provider model, so no Hugging Face listing: register it manually and check the provider terms. Owner, purpose and review date are invented examples.' },
     { ...base, id: 'MDL-S8', name: 'CV screening assistant (fictional vendor)', provider: 'ExampleHire',

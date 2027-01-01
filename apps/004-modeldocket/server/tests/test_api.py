@@ -82,7 +82,7 @@ def test_lint_proprietary_and_unrecognised_licences():
             "review_due": "2999-01-01"}
     rules = {f["rule"] for f in client.post(
         "/lint", json={**base, "license": "proprietary"}).json()["findings"]}
-    assert "licence-restrictive" in rules
+    assert "licence-proprietary" in rules
     rules = {f["rule"] for f in client.post(
         "/lint", json={**base, "license": "some-custom-terms"}).json()["findings"]}
     assert "licence-unknown" in rules
@@ -99,7 +99,7 @@ def test_lint_unverified_approval_and_oversight_text():
     rules = {f["rule"] for f in resp.json()["findings"]}
     assert "approval-unverified" in rules
     assert "high-risk-no-oversight" not in rules  # oversight text counts
-    assert "licence-restrictive" in rules
+    assert "licence-non-commercial" in rules
 
 
 def test_lint_rejects_bad_enums():
@@ -136,3 +136,101 @@ def test_hf_proxy_upstream_failure_is_502():
     mock_client.__aenter__.return_value = mock_client
     with patch("app.main.httpx.AsyncClient", return_value=mock_client):
         assert client.get("/hf/models/org/model").status_code == 502
+
+
+def test_licence_classes_copyleft_is_not_noncommercial():
+    from app.main import licence_class
+    for lic in ("gpl-3.0", "agpl-3.0", "lgpl-2.1", "mpl-2.0", "cc-by-sa-4.0"):
+        assert licence_class(lic) == "copyleft", lic
+    for lic in ("cc-by-nc-4.0", "cc-by-nc-sa-4.0",
+                "flux-1-dev-non-commercial-license"):
+        assert licence_class(lic) == "non-commercial", lic
+    for lic in ("proprietary", "llama3.1", "gemma"):
+        assert licence_class(lic) == "proprietary", lic
+    assert licence_class("apache-2.0") == "permissive"
+    assert licence_class("openrail++") == "restrictive"
+    assert licence_class("") == "unknown"
+    assert licence_class("some-custom-terms") == "unknown"
+
+
+def test_lint_copyleft_and_deprecation():
+    from datetime import date, timedelta
+    base = {"name": "X", "owner": "T", "purpose": "search",
+            "approval": "approved", "approver": "Board", "version": "1",
+            "deployment": "api", "review_due": "2999-01-01"}
+    findings = client.post("/lint", json={
+        **base, "license": "gpl-3.0",
+        "deprecation_date": str(date.today() + timedelta(days=30)),
+    }).json()["findings"]
+    rules = {f["rule"]: f["message"] for f in findings}
+    assert "licence-copyleft" in rules
+    assert "commercial use is generally allowed" in rules["licence-copyleft"]
+    assert "licence-non-commercial" not in rules
+    assert "deprecation-soon" in rules
+    past = client.post("/lint", json={
+        **base, "license": "mit",
+        "deprecation_date": str(date.today() - timedelta(days=5)),
+    }).json()["findings"]
+    assert "deprecation-passed" in {f["rule"] for f in past}
+
+
+class FakeOpenRouterResp:
+    status_code = 200
+
+    def json(self):
+        return {"data": [
+            {"id": "openai/gpt-4o", "name": "OpenAI: GPT-4o",
+             "context_length": 128000,
+             "pricing": {"prompt": "0.0000025", "completion": "0.00001"},
+             "expiration_date": None},
+            {"id": "vendor/old", "name": "Old",
+             "pricing": {"prompt": "0", "completion": "junk"},
+             "expiration_date": "2027-03-01T00:00:00Z"},
+            {"id": "no-slash"}, None]}
+
+
+def test_openrouter_proxy_pricing_and_unknowns():
+    mock_client = AsyncMock()
+    mock_client.get.return_value = FakeOpenRouterResp()
+    mock_client.__aenter__.return_value = mock_client
+    with patch("app.main.httpx.AsyncClient", return_value=mock_client):
+        resp = client.get("/openrouter/models")
+    body = resp.json()
+    assert resp.status_code == 200 and body["count"] == 2
+    assert body["source"] == "OpenRouter" and body["checked_at"]
+    gpt = body["models"][0]
+    assert gpt["price_prompt_per_1m"] == 2.5
+    assert gpt["price_completion_per_1m"] == 10.0
+    assert gpt["licence_class"] == "unknown"  # never invented as a pass
+    old = body["models"][1]
+    assert old["price_prompt_per_1m"] == 0.0
+    assert old["price_completion_per_1m"] is None  # junk = unknown, not 0
+    assert old["expiration_date"] == "2027-03-01"
+
+
+def test_openrouter_failure_is_502_unknown():
+    import httpx as _httpx
+    mock_client = AsyncMock()
+    mock_client.get.side_effect = _httpx.ConnectError("down")
+    mock_client.__aenter__.return_value = mock_client
+    with patch("app.main.httpx.AsyncClient", return_value=mock_client):
+        assert client.get("/openrouter/models").status_code == 502
+
+
+def test_recheck_diff_and_hostile_helpers():
+    from app.main import redact_secrets, safe_url
+    resp = client.post("/recheck-diff", json={
+        "stored": {"name": "M", "license": "mit", "gated": False,
+                   "price_prompt_per_1m": 2.5},
+        "snapshot": {"license": "gpl-3.0", "gated": True,
+                     "price_prompt_per_1m": 3.0, "likes": None},
+        "source": "Hugging Face"})
+    body = resp.json()
+    assert body["changed"] is True
+    joined = " ".join(body["diff"])
+    assert "licence: mit" in joined and "gated: no" in joined
+    assert "likes" not in joined  # unknown claims nothing
+    assert safe_url("javascript:alert(1)") == ""
+    assert safe_url("https://example.com/x") == "https://example.com/x"
+    assert "sk-or-v1-" not in redact_secrets("k sk-or-v1-abcdefgh12345678")
+    assert redact_secrets("api_key=supersecret") == "api_key=[redacted]"

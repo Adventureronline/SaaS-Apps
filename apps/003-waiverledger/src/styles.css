@@ -205,3 +205,13 @@ tr.dupe { opacity: .45; text-decoration: line-through; }
 }
 
 .stampcell { text-align: right; padding-right: 8px; }
+
+/* advance pass: KEV flag, unknown risk, status counts */
+.kev-tag { background: var(--red); color: #fff; font: 700 .68rem var(--mono);
+  padding: 2px 7px; letter-spacing: .06em; }
+.risk-unknown { color: var(--muted); }
+.unknown-tray { display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+  border: 1.5px dashed var(--amber); background: #fbf4e2; padding: 10px 14px; margin: 12px 0; }
+.status-counts { margin: 10px 0 0; }
+.kev-panel { margin: 14px 0; }
+@media (max-width: 760px) { .unknown-tray { flex-direction: column; align-items: flex-start; } }

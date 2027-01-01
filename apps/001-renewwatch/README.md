@@ -15,13 +15,13 @@ rotation, a domain that did not auto-renew.
 
 ## Download & install
 
-**Direct downloads (v0.1.0, no sign-in needed):**
+**Direct downloads (v0.3.0, no sign-in needed):**
 
-- **Android:** [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewwatch-v0.1.0/app-debug.apk)
-- **Windows:** [RenewWatch_0.1.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewwatch-v0.1.0/RenewWatch_0.1.0_x64-setup.exe)
-  (or the [MSI](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewwatch-v0.1.0/RenewWatch_0.1.0_x64_en-US.msi))
+- **Android:** [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewwatch-v0.3.0/app-debug.apk)
+- **Windows:** [RenewWatch_0.3.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewwatch-v0.3.0/RenewWatch_0.3.0_x64-setup.exe)
+  (or the [MSI](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewwatch-v0.3.0/RenewWatch_0.3.0_x64_en-US.msi))
 
-Release page: https://github.com/Adventureronline/SaaS-Apps/releases/tag/renewwatch-v0.1.0
+Release page: https://github.com/Adventureronline/SaaS-Apps/releases/tag/renewwatch-v0.3.0
 Installers are built by GitHub Actions and attached to GitHub Releases
 (tag `renewwatch-v*`):
 
@@ -37,8 +37,10 @@ Installers are built by GitHub Actions and attached to GitHub Releases
   filters, owner chips, renewal queue soonest-first, Escapement Horizon Gauge
   (90-day notched ruler) on every record.
 - **Inventory ledger:** search, type filter, sort; dense ticket list.
-- **Inspector:** exact ISO expiry (UTC) + exact days, renewal checklist,
-  Mark Renewed (rolls the date by the record's cycle), audit log.
+- **Inspector:** exact ISO expiry (your local calendar date — an item
+  expiring today where you are reads "today", even if UTC has rolled over)
+  + exact days, renewal checklist, edit in place, Mark Renewed (rolls the
+  date by the record's cycle), audit log, live-source + checked-at provenance.
 - **Live Probe:** type a real hostname — nothing is checked until you press
   Run probe (no port scan, no login attempts). Domain registration expiry
   from the registry via RDAP (IANA bootstrap, registrable domain incl.
@@ -46,18 +48,33 @@ Installers are built by GitHub Actions and attached to GitHub Releases
   certificate from the Cert Spotter CT logs, fully paginated (busy domains
   have hundreds of logged certs; page 1 alone is stale) with exact/wildcard
   coverage stated, as a diagnostic ticket you can turn into — or update — a
-  record in one tap. Verified live 2026-12-26 (see
+  record in one tap. **Probe all** re-checks every stored TLS/domain host
+  and diffs each result against the stored date (changed / unchanged / new /
+  unknown — a failed fetch is unknown and never overwrites a stored date);
+  changed dates apply in one tap with source + checked-at recorded, and a
+  single re-probe also diffs against your previous probe. Verified live 2026-12-26 (see
   `docs/live-probe-proof.txt`): google.com domain 2028-09-14 / cert
   2027-03-21, youtube.com 2027-02-15 / 2027-03-21, ganibook.com
   2027-10-07 / 2027-03-19, `en.wikipedia.org` cert 2027-03-08 via wildcard
   `*.wikipedia.org`.
-- **Data & Vault:** CSV import with dry-run preview and secret-row blocking,
-  CSV export, validated JSON backup/restore (malformed/secret-looking records
-  refused), notification thresholds, privacy + honest-limits panels.
+- **100-day certificate readiness:** from 2027-03-15, newly issued public
+  TLS certificates may live at most 100 days. RenewWatch flags certificates
+  whose renewal cycle or current lifetime will not fit that cap (with the
+  reason in plain words), reports "unknown" — never "ready" — when no issued
+  date is recorded, and shows at-risk/unknown/ready totals on Horizon.
+- **Data & Vault:** CSV import with dry-run preview, secret-row blocking and
+  re-import dedupe (same type + name updates in place, never duplicates),
+  CSV export, **.ics calendar export** (one all-day event per expiry, alarms
+  at your thresholds), validated JSON backup/restore round-trip
+  (malformed/duplicate/secret-looking records refused), notification
+  thresholds, privacy + honest-limits panels. Exports contain real records
+  only; secret-like values are redacted and unsafe (`javascript:`) links and
+  spreadsheet formulas are blocked.
 - **SAMPLE company:** opt-in fictional scenario (Harbour & Pine Foods,
   9 records across every urgency band) with dates computed relative to today
-  so it never goes stale — always labelled SAMPLE, clearable in one tap,
-  never mixed silently with real records.
+  so it never goes stale — always labelled SAMPLE, excluded from totals,
+  exports, backups and notifications, clearable in one tap, and **purged
+  automatically** when you add, import or live-check your first real record.
 - **Notifications:** scheduled local notifications on Android at each record's
   thresholds; web fallback where the platform allows.
 - Distinct "Tactile Maintenance Log" design (see `docs/DESIGN.md`), page

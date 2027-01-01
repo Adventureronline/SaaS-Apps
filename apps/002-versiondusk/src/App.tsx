@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Tracked, Status, Kind, Band, BAND_LABEL, bandFor, countdownText, daysUntil,
   parsePackageJson, parseRequirements, csvToImportRows, toCsv, ImportRow,
-  eolSlugFor, matchCycle, eolDateOf, sampleItems, mergeSamples, normalizeTracked,
+  eolSlugFor, matchCycle, sampleItems, mergeSamples, normalizeTracked,
   formatVersion, isStaleCheck, eolLabel, eolHintFor, uid, todayISO,
+  parseLockfile, LockfileResult, diffImport, applyImport, applyEolCheck,
+  clearSamplesForRealAction, serializeBackup, parseBackup, safeUrl, safeReplacement,
 } from './lib';
-import { fetchEol, probeSunsetHeaders, EolResult, ProbeResult } from './live';
+import { fetchEol, probeSunsetHeaders, enrichAll, EnrichProgress, EolResult, ProbeResult } from './live';
 
 const LS_ITEMS = 'versiondusk-items-v1';
 const LS_SETTINGS = 'versiondusk-settings-v1';
@@ -49,7 +51,10 @@ export default function App() {
   useEffect(() => { try { localStorage.setItem(LS_SETTINGS, JSON.stringify({ notify })); } catch { /* ignore */ } }, [notify]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 4200); return () => clearTimeout(t); }, [toast]);
 
-  const active = items.filter(i => i.status !== 'done' && i.status !== 'ignored');
+  const active = items.filter(i => !i.sample && i.status !== 'done' && i.status !== 'ignored');
+  const sampleActive = items.filter(i => i.sample && i.status !== 'done' && i.status !== 'ignored');
+  const [enriching, setEnriching] = useState<EnrichProgress | null>(null);
+  const enrichStop = useRef(false);
   const counts = useMemo(() => {
     const c: Record<Band, number> = { sunset: 0, critical: 0, soon: 0, watch: 0, calm: 0, unknown: 0 };
     for (const i of active) c[bandFor(i)]++;
@@ -69,8 +74,14 @@ export default function App() {
 
   function save(item: Tracked, note: string) {
     const now = new Date().toISOString();
-    const next = { ...item, updatedAt: now, history: [...item.history, { at: now, note }] };
-    setItems(prev => prev.some(p => p.id === item.id) ? prev.map(p => p.id === item.id ? next : p) : [next, ...prev]);
+    const clean = { ...item, sourceUrl: safeUrl(item.sourceUrl), replacement: safeReplacement(item.replacement) };
+    const next = { ...clean, updatedAt: now, history: [...item.history, { at: now, note }] };
+    const isNew = !items.some(p => p.id === item.id);
+    setItems(prev => {
+      // First real add auto-clears SAMPLE records (adopting a sample keeps it).
+      const base = isNew && !next.sample ? clearSamplesForRealAction(prev).items : prev;
+      return base.some(p => p.id === item.id) ? base.map(p => p.id === item.id ? next : p) : [next, ...base];
+    });
     setEditing(null);
     setToast(note);
     if (notify) void scheduleNotifications([next, ...items.filter(i => i.id !== item.id)]); // refresh reminders
@@ -82,25 +93,43 @@ export default function App() {
     setToast('Removed from the dusk ledger.');
   }
 
-  function addImportRows(rows: ImportRow[]) {
-    const now = new Date().toISOString();
-    const existing = new Set(items.map(i => `${i.name.toLowerCase()}@${i.version}`));
-    const seen = new Set<string>();
-    const fresh = rows
-      .filter(r => {
-        const key = `${r.name.toLowerCase()}@${r.version}`;
-        if (existing.has(key) || seen.has(key)) return false;
-        seen.add(key); return true;
-      })
-      .map(r => ({
-        ...blankItem(), name: r.name, provider: r.provider, kind: r.kind, version: r.version,
-        deprecatedDate: r.deprecatedDate, sunsetDate: r.sunsetDate, replacement: r.replacement,
-        sourceUrl: r.sourceUrl, owner: r.owner, status: r.status, notes: r.notes, sample: r.sample,
-        history: [{ at: now, note: 'Imported' }],
-      }));
-    setItems(prev => [...fresh, ...prev]);
-    setToast(fresh.length ? `Added ${fresh.length} dependencies. Unknown sunset dates are flagged — enrich them in Probe.` : 'Nothing new — all rows already tracked.');
+  function addImportRows(rows: ImportRow[], opts: { updateChanged: boolean; removeMissing: boolean }) {
+    const result = applyImport(items, rows, opts);
+    setItems(() => result.items);
+    const parts = [
+      result.added ? `${result.added} added` : '',
+      result.updated ? `${result.updated} version-updated (sunset reset to unknown until live check)` : '',
+      result.removed ? `${result.removed} removed (no longer in import)` : '',
+      result.unchanged ? `${result.unchanged} unchanged` : '',
+      result.samplesCleared ? `${result.samplesCleared} SAMPLE records cleared` : '',
+    ].filter(Boolean);
+    setToast(parts.length ? `Import applied: ${parts.join(' · ')}.` : 'Nothing changed — this import matches your ledger.');
     setScreen('board');
+  }
+
+  async function enrichEverything() {
+    if (enriching) return;
+    enrichStop.current = false;
+    setEnriching({ done: 0, total: 0, current: '' });
+    const summary = await enrichAll(items, {
+      onProgress: setEnriching,
+      shouldStop: () => enrichStop.current,
+    });
+    // A real bulk live check auto-clears SAMPLE records.
+    const purged = clearSamplesForRealAction(summary.items);
+    setItems(() => purged.items);
+    setEnriching(null);
+    const parts = [
+      summary.dated ? `${summary.dated} dated` : '',
+      summary.unpublished ? `${summary.unpublished} checked, EOL not published (unknown)` : '',
+      summary.alreadyEol ? `${summary.alreadyEol} already end-of-life (no exact date)` : '',
+      summary.noCycle ? `${summary.noCycle} no matching cycle (unknown)` : '',
+      summary.noSource ? `${summary.noSource} no live EOL source` : '',
+      summary.failed ? `${summary.failed} fetch failed (unknown, not safe)` : '',
+      purged.cleared ? `${purged.cleared} SAMPLE cleared` : '',
+      summary.stopped ? 'stopped early' : '',
+    ].filter(Boolean);
+    setToast(`Live check all: ${parts.length ? parts.join(' · ') : 'nothing to check'}. Source: endoflife.date, checked ${todayISO()}.`);
   }
 
   async function enrich(item: Tracked) {
@@ -108,27 +137,22 @@ export default function App() {
     if (!slug) { setToast(eolHintFor(item.name) ?? `No known endoflife.date product for “${item.name}”. Add the sunset date manually with a source link — it stays unknown until then.`); return; }
     try {
       const res = await fetchEol(slug);
-      const cycle = matchCycle(res.cycles, item.version);
-      const eol = eolDateOf(cycle);
-      const now = new Date().toISOString();
-      const marker = cycle ? `endoflife.date cycle ${cycle.cycle}` : '';
-      const next: Tracked = {
-        ...item, lastChecked: now, updatedAt: now,
-        sunsetDate: eol || item.sunsetDate,
-        sourceUrl: item.sourceUrl || res.sourceUrl,
-        notes: cycle && !item.notes.includes(marker)
-          ? `${item.notes ? item.notes + ' · ' : ''}${marker}${cycle.latest ? `, latest ${cycle.latest}` : ''}${eol ? `, EOL ${eol}` : ', EOL date not published'}`
-          : item.notes,
-        history: [...item.history, { at: now, note: `Live EOL check (${slug})${eol ? ` → sunset ${eol}` : cycle ? ' → cycle found, no published EOL date' : ' → no cycle matches this version'}` }],
-      };
-      setItems(prev => prev.map(p => p.id === item.id ? next : p));
-      setToast(eol
-        ? `${item.name} ${formatVersion(item.version)}: EOL ${eol} (${countdownText(next)}), source endoflife.date.`
-        : cycle
-          ? `${item.name}: cycle ${cycle.cycle} checked live — EOL ${eolLabel(cycle)}${item.sunsetDate && cycle.eol !== true ? '; your existing date was kept' : ''}.`
-          : `${item.name}: no endoflife.date cycle matches version “${item.version || '—'}”. Check the version or add a vendor source date.`);
+      const { item: next, outcome, cycle, eol } = applyEolCheck(item, res.cycles, res.sourceUrl, res.checkedAt);
+      setItems(prev => {
+        // First real live check auto-clears SAMPLE records (the checked
+        // record itself is kept and adopted if it was a sample).
+        const base = clearSamplesForRealAction(prev, item.id).items;
+        return base.map(p => p.id === item.id ? { ...next, sample: false } : p);
+      });
+      setToast(outcome === 'dated'
+        ? `${item.name} ${formatVersion(item.version)}: EOL ${eol} (${countdownText(next)}), source endoflife.date, checked ${res.checkedAt.slice(0, 10)}.`
+        : outcome === 'already-eol'
+          ? `${item.name}: cycle ${cycle?.cycle} is already end-of-life (exact date not published) — checked live ${res.checkedAt.slice(0, 10)}.`
+          : outcome === 'unpublished'
+            ? `${item.name}: cycle ${cycle?.cycle} checked live — EOL not published, so the date stays unknown${item.sunsetDate ? '; your existing date was kept' : ''}.`
+            : `${item.name}: no endoflife.date cycle matches version “${item.version || '—'}” — unknown, no date guessed. Check the version or add a vendor source date.`);
     } catch (e) {
-      setToast(e instanceof Error ? e.message : 'Live EOL check failed.');
+      setToast(`${e instanceof Error ? e.message : 'Live EOL check failed.'} The date stays unknown — a failed check never means safe.`);
     }
   }
 
@@ -154,7 +178,10 @@ export default function App() {
 
       <main>
         {screen === 'board' && (
-          <Board items={active} total={items.length} counts={counts} sorted={sorted} bandFilter={bandFilter}
+          <Board items={active} samples={sampleActive} total={items.filter(i => !i.sample).length} counts={counts}
+            sorted={sorted.filter(i => !i.sample)} enriching={enriching}
+            onEnrichAll={enrichEverything} onStopEnrich={() => { enrichStop.current = true; }}
+            bandFilter={bandFilter}
             setBandFilter={setBandFilter} onEdit={setEditing} onImport={() => setScreen('import')}
             onTrack={() => setEditing(blankItem())} onLedger={() => setScreen('ledger')}
             onSamples={() => {
@@ -169,6 +196,9 @@ export default function App() {
           <section className="panel">
             <div className="panel-head">
               <h2>Dependency ledger</h2>
+              <span className="muted small">{items.filter(i => !i.sample).length} real · {items.filter(i => i.sample).length} SAMPLE (not counted in totals)</span>
+              <button className="btn small" disabled={Boolean(enriching) || active.length === 0} onClick={enrichEverything}>
+                {enriching ? `Checking ${enriching.done}/${enriching.total}…` : 'Check all live'}</button>
               <input className="search" placeholder="Search name, provider, version, owner…" value={query} onChange={e => setQuery(e.target.value)} />
             </div>
             {items.length === 0
@@ -183,8 +213,10 @@ export default function App() {
             </div>
           </section>
         )}
-        {screen === 'import' && <ImportScreen onAdd={addImportRows} existingKeys={new Set(items.map(i => `${i.name.toLowerCase()}@${i.version}`))} />}
-        {screen === 'probe' && <ProbeScreen items={items} onSaveProbe={(item, patch, note) => save({ ...item, ...patch }, note)} />}
+        {screen === 'import' && <ImportScreen onAdd={addImportRows} existing={items} />}
+        {screen === 'probe' && <ProbeScreen items={items.filter(i => !i.sample)}
+          onLiveCheck={() => setItems(prev => clearSamplesForRealAction(prev).items)}
+          onSaveProbe={(item, patch, note) => save({ ...item, ...patch }, note)} />}
         {screen === 'vault' && (
           <Vault items={items} setItems={setItems} notify={notify} setNotify={setNotify} toast={setToast} />
         )}
@@ -209,13 +241,14 @@ export default function App() {
   );
 }
 
-function Board({ items, total, counts, sorted, bandFilter, setBandFilter, onEdit, onImport, onTrack, onLedger, onSamples, onClearSamples, onEnrich }: {
-  items: Tracked[]; total: number; counts: Record<Band, number>; sorted: Tracked[];
+function Board({ items, samples, total, counts, sorted, enriching, onEnrichAll, onStopEnrich, bandFilter, setBandFilter, onEdit, onImport, onTrack, onLedger, onSamples, onClearSamples, onEnrich }: {
+  items: Tracked[]; samples: Tracked[]; total: number; counts: Record<Band, number>; sorted: Tracked[];
+  enriching: EnrichProgress | null; onEnrichAll: () => void; onStopEnrich: () => void;
   bandFilter: Band | 'all'; setBandFilter: (b: Band | 'all') => void;
   onEdit: (i: Tracked) => void; onImport: () => void; onTrack: () => void; onLedger: () => void;
   onSamples: () => void; onClearSamples: () => void; onEnrich: (i: Tracked) => void;
 }) {
-  if (total === 0) {
+  if (total === 0 && samples.length === 0) {
     return (
       <section className="hero">
         <div className="hero-sun" aria-hidden />
@@ -239,7 +272,7 @@ function Board({ items, total, counts, sorted, bandFilter, setBandFilter, onEdit
       </section>
     );
   }
-  if (items.length === 0) {
+  if (items.length === 0 && total > 0) {
     return (
       <section className="hero compact">
         <div className="hero-sun small-sun" aria-hidden />
@@ -258,9 +291,13 @@ function Board({ items, total, counts, sorted, bandFilter, setBandFilter, onEdit
     .sort((a, b) => (daysUntil(a.sunsetDate) ?? 0) - (daysUntil(b.sunsetDate) ?? 0));
   const next = dated.find(i => (daysUntil(i.sunsetDate) ?? -1) >= 0);
   const overdue = counts.sunset;
-  const sampleCount = items.filter(i => i.sample).length;
+  const sampleCount = samples.length;
   return (
     <>
+      {total === 0 && (
+        <div className="sample-banner" role="note"><span><strong>No real dependencies yet.</strong> The SAMPLE records below are a preview only — excluded from every total, timeline and alert. Import a lockfile or track one manually and they clear automatically.</span></div>
+      )}
+      {total > 0 && (<>
       <section className="summary" aria-label="Sunset summary">
         <div className="sum-card"><span className="sum-num">{items.length}</span><span>active dependencies</span></div>
         <div className={`sum-card${overdue ? ' alert' : ''}`}><span className="sum-num">{overdue + counts.critical}</span><span>sunset or ≤30 days</span></div>
@@ -278,7 +315,17 @@ function Board({ items, total, counts, sorted, bandFilter, setBandFilter, onEdit
         <div className="panel-head">
           <h2>Sunset timeline</h2>
           <span className="muted small">Today {todayISO()} · each sun = one dependency, plotted by sunset date</span>
+          {enriching
+            ? <span className="enrich-progress" role="status">Checking live {enriching.done}/{enriching.total}{enriching.current ? ` · ${enriching.current}` : ''} (endoflife.date, one product at a time)
+                <button className="btn small ghost" onClick={onStopEnrich}>Stop</button></span>
+            : <button className="btn small" disabled={items.length === 0} onClick={onEnrichAll}>Check all live ({items.length})</button>}
         </div>
+        {enriching && enriching.total > 0 && (
+          <div className="progress" aria-label={`Live check progress ${enriching.done} of ${enriching.total}`}>
+            <div className="progress-track"><div className="progress-fill" style={{ width: `${Math.round(enriching.done / enriching.total * 100)}%` }} /></div>
+            <span className="muted small">{enriching.done}/{enriching.total}</span>
+          </div>
+        )}
         <SunsetTimeline items={items} onEdit={onEdit} />
         <div className="bandchips" role="group" aria-label="Filter by urgency">
           <button aria-pressed={bandFilter === 'all'} className={bandFilter === 'all' ? 'chip on' : 'chip'} onClick={() => setBandFilter('all')}>All · {items.length}</button>
@@ -289,6 +336,7 @@ function Board({ items, total, counts, sorted, bandFilter, setBandFilter, onEdit
           ))}
         </div>
       </section>
+      </>)}
       <section className="cards">
         {shown.map(i => {
           const doneSteps = i.checklist.filter(c => c.done).length;
@@ -306,7 +354,7 @@ function Board({ items, total, counts, sorted, bandFilter, setBandFilter, onEdit
               {i.deprecatedDate && <div><dt>Deprecated</dt><dd>{i.deprecatedDate}</dd></div>}
               {i.replacement && <div><dt>Move to</dt><dd>{i.replacement}</dd></div>}
               <div><dt>Status</dt><dd>{STATUS_LABEL[i.status]}{i.owner ? ` · ${i.owner}` : ''}</dd></div>
-              {i.lastChecked && <div><dt>Last checked</dt><dd>{i.lastChecked.slice(0, 10)}{isStaleCheck(i.lastChecked) ? ' · stale, re-check' : ''}</dd></div>}
+              {i.lastChecked && <div><dt>Last checked</dt><dd>{i.lastChecked.slice(0, 10)}{i.sourceUrl ? ` · source ${safeUrl(i.sourceUrl).replace(/^https?:\/\//, '').split('/')[0]}` : ''}{isStaleCheck(i.lastChecked) ? ' · stale, re-check' : ''}</dd></div>}
             </dl>
             {i.checklist.length > 0 && (
               <div className="progress" aria-label={`Migration ${doneSteps} of ${i.checklist.length} steps done`}>
@@ -320,13 +368,33 @@ function Board({ items, total, counts, sorted, bandFilter, setBandFilter, onEdit
               {eolSlugFor(i.name)
                 ? <button className="btn small ghost" onClick={() => onEnrich(i)}>Live EOL check</button>
                 : <button className="btn small ghost" onClick={() => onEnrich(i)} title="endoflife.date does not track this product">No live EOL source</button>}
-              {i.sourceUrl && <a className="btn small ghost" href={i.sourceUrl} target="_blank" rel="noreferrer">Source ↗</a>}
+              {safeUrl(i.sourceUrl) && <a className="btn small ghost" href={safeUrl(i.sourceUrl)} target="_blank" rel="noreferrer">Source ↗</a>}
             </div>
           </article>
           );
         })}
-        {shown.length === 0 && <p className="muted">Nothing in this band. A calm sky — pick “All” to see everything.</p>}
+        {shown.length === 0 && total > 0 && <p className="muted">Nothing in this band. A calm sky — pick “All” to see everything.</p>}
       </section>
+      {samples.length > 0 && (
+        <section aria-label="Sample records">
+          <h2 className="sample-heading">SAMPLE preview — not counted</h2>
+          <div className="cards">
+            {samples.map(i => (
+              <article key={i.id} className="card sample-card">
+                <div className="card-top"><div>
+                  <h3>{i.name}<span className="sample-tag">SAMPLE</span></h3>
+                  <p className="muted small">{KIND_LABEL[i.kind]}{i.provider ? ` · ${i.provider}` : ''}{i.version ? ` · ${formatVersion(i.version)}` : ''}</p>
+                </div><span className={`pill band-${bandFor(i)}`}>{countdownText(i)}</span></div>
+                <p className="card-notes">{i.notes}</p>
+                <div className="card-actions">
+                  <button className="btn small" onClick={() => onEdit(i)}>Open</button>
+                  <button className="btn small ghost" onClick={() => onEnrich(i)}>Live EOL check (adopts it)</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
     </>
   );
 }
@@ -403,73 +471,123 @@ function ItemRow({ item, onEdit, onEnrich }: { item: Tracked; onEdit: () => void
   );
 }
 
-function ImportScreen({ onAdd, existingKeys }: { onAdd: (rows: ImportRow[]) => void; existingKeys: Set<string> }) {
-  const [mode, setMode] = useState<'package' | 'requirements' | 'csv'>('package');
+function ImportScreen({ onAdd, existing }: {
+  onAdd: (rows: ImportRow[], opts: { updateChanged: boolean; removeMissing: boolean }) => void;
+  existing: Tracked[];
+}) {
+  const [mode, setMode] = useState<'lockfile' | 'package' | 'requirements' | 'csv'>('lockfile');
   const [text, setText] = useState('');
+  const [filename, setFilename] = useState('');
   const [rows, setRows] = useState<ImportRow[] | null>(null);
+  const [lockInfo, setLockInfo] = useState<LockfileResult | null>(null);
   const [error, setError] = useState('');
+  const [updateChanged, setUpdateChanged] = useState(true);
+  const [removeMissing, setRemoveMissing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const diff = rows ? diffImport(existing, rows) : null;
 
   function preview() {
-    setError('');
-    if (!text.trim()) { setError('Paste or open a file first — package.json, requirements.txt, or CSV.'); setRows(null); return; }
+    setError(''); setLockInfo(null);
+    if (!text.trim()) { setError('Paste or open a file first — a lockfile, package.json, requirements.txt, or CSV.'); setRows(null); return; }
     try {
+      if (mode === 'lockfile') {
+        const result = parseLockfile(text, filename);
+        if (!result.rows.length) { setError(`Recognised ${result.format}, but no readable dependencies (${result.skipped} malformed entries skipped).`); setRows(null); return; }
+        setLockInfo(result); setRows(result.rows); return;
+      }
       const parsed = mode === 'package' ? parsePackageJson(text)
         : mode === 'requirements' ? parseRequirements(text) : csvToImportRows(text);
       if (!parsed.length) { setError('No dependencies found in that input. Check the format and try again.'); setRows(null); return; }
       setRows(parsed);
-    } catch {
-      setError(mode === 'package' ? 'That is not a valid package.json object. Paste the full file contents, starting with {.' : 'Could not parse that input. Check the format and try again.');
+    } catch (e) {
+      setError(mode === 'package'
+        ? 'That is not a valid package.json object. Paste the full file contents, starting with {.'
+        : e instanceof Error ? e.message : 'Could not parse that input. Check the format and try again.');
       setRows(null);
     }
   }
 
+  const reset = () => { setRows(null); setLockInfo(null); setRemoveMissing(false); };
   return (
     <section className="panel">
       <h2>Import dependencies</h2>
-      <p className="muted">Real input, parsed on this device. Preview first — nothing is added until you confirm.
+      <p className="muted">Real input, parsed on this device. Lockfiles give exact installed versions:
+        <strong> package-lock.json, yarn.lock, go.mod, Cargo.lock, composer.lock</strong> (auto-detected).
+        Preview shows the re-import diff first — nothing changes until you confirm, and a real import clears SAMPLE records.
         Unknown sunset dates stay unknown until a live check or a source you trust fills them.</p>
       <div className="bandchips">
-        {([['package', 'package.json'], ['requirements', 'requirements.txt'], ['csv', 'CSV']] as const).map(([m, label]) => (
-          <button key={m} className={mode === m ? 'chip on' : 'chip'} onClick={() => { setMode(m); setRows(null); }}>{label}</button>
+        {([['lockfile', 'Lockfile'], ['package', 'package.json'], ['requirements', 'requirements.txt'], ['csv', 'CSV']] as const).map(([m, label]) => (
+          <button key={m} className={mode === m ? 'chip on' : 'chip'} onClick={() => { setMode(m); reset(); }}>{label}</button>
         ))}
         <button className="chip" onClick={() => fileRef.current?.click()}>Open file…</button>
-        <input ref={fileRef} type="file" accept=".json,.txt,.csv" hidden onChange={async e => {
+        <input ref={fileRef} type="file" accept=".json,.txt,.csv,.lock,.mod" hidden onChange={async e => {
           const f = e.target.files?.[0]; if (!f) return;
-          setText(await f.text()); setRows(null);
-          if (f.name.endsWith('.csv')) setMode('csv');
-          else if (f.name.includes('requirements')) setMode('requirements');
+          setText(await f.text()); setFilename(f.name); reset();
+          const n = f.name.toLowerCase();
+          if (/(package-lock\.json|yarn\.lock|go\.mod|cargo\.lock|composer\.lock)$/.test(n)) setMode('lockfile');
+          else if (n.endsWith('.csv')) setMode('csv');
+          else if (n.includes('requirements')) setMode('requirements');
           else setMode('package');
         }} />
+        {filename && <span className="muted small">{filename}</span>}
       </div>
-      <textarea className="paste" rows={9} value={text} onChange={e => setText(e.target.value)}
-        placeholder={mode === 'package' ? 'Paste package.json here…' : mode === 'requirements' ? 'django==4.2.7\nrequests>=2.31\n…' : 'name,provider,kind,version,sunsetDate,replacement,sourceUrl,owner,status,notes'} />
+      <textarea className="paste" rows={9} value={text} onChange={e => { setText(e.target.value); reset(); }}
+        placeholder={mode === 'lockfile' ? 'Paste package-lock.json / yarn.lock / go.mod / Cargo.lock / composer.lock here…'
+          : mode === 'package' ? 'Paste package.json here…' : mode === 'requirements' ? 'django==4.2.7\nrequests>=2.31\n…' : 'name,provider,kind,version,sunsetDate,replacement,sourceUrl,owner,status,notes'} />
       {error && <p className="error">{error}</p>}
       <div className="card-actions">
-        <button className="btn amber" onClick={preview}>Preview</button>
-        {rows && <button className="btn" onClick={() => onAdd(rows)}>
-          Add {rows.filter(r => !existingKeys.has(`${r.name.toLowerCase()}@${r.version}`)).length} new to ledger
-          {rows.some(r => existingKeys.has(`${r.name.toLowerCase()}@${r.version}`)) ? ` (${rows.filter(r => existingKeys.has(`${r.name.toLowerCase()}@${r.version}`)).length} already tracked, skipped)` : ''}
+        <button className="btn amber" onClick={preview}>Preview diff</button>
+        {rows && diff && <button className="btn" onClick={() => onAdd(rows, { updateChanged, removeMissing })}>
+          Apply: {diff.added.length} new{updateChanged && diff.changed.length ? `, ${diff.changed.length} version-updated` : ''}
+          {removeMissing && diff.removed.length ? `, ${diff.removed.length} removed` : ''} ({diff.unchanged.length} unchanged)
         </button>}
       </div>
-      {rows && (
-        <div className="rows preview-rows">
-          {rows.slice(0, 60).map((r, idx) => (
-            <div className="row" key={idx}>
-              <div className="row-main"><strong>{r.name}</strong>
-                <span className="muted small">{KIND_LABEL[r.kind]}{r.version ? ` · ${formatVersion(r.version)}` : ' · version not pinned'}{r.sunsetDate ? ` · sunset ${r.sunsetDate}` : ' · sunset unknown'}{eolSlugFor(r.name) ? ' · live EOL available' : ''}{existingKeys.has(`${r.name.toLowerCase()}@${r.version}`) ? ' · already tracked' : ''}</span></div>
-            </div>
-          ))}
-          {rows.length > 60 && <p className="muted small">…and {rows.length - 60} more.</p>}
-        </div>
+      {rows && diff && (
+        <>
+          <p className="muted small">
+            {lockInfo ? `${lockInfo.format}: ${rows.length} dependencies${lockInfo.duplicates ? `, ${lockInfo.duplicates} exact duplicates removed` : ''}${lockInfo.skipped ? `, ${lockInfo.skipped} malformed entries skipped` : ''}. ` : `${rows.length} rows. `}
+            Diff vs your ledger: <strong>{diff.added.length} new · {diff.changed.length} version-changed · {diff.removed.length} no longer present · {diff.unchanged.length} unchanged</strong>
+            {existing.some(i => i.sample) ? ' · SAMPLE records will be cleared' : ''}
+          </p>
+          {diff.changed.length > 0 && (
+            <label className="switch"><input type="checkbox" checked={updateChanged} onChange={e => setUpdateChanged(e.target.checked)} />
+              Update changed versions in place (checklist/owner kept; old sunset date resets to unknown until a live check)</label>
+          )}
+          {diff.removed.length > 0 && (
+            <label className="switch"><input type="checkbox" checked={removeMissing} onChange={e => setRemoveMissing(e.target.checked)} />
+              Also remove the {diff.removed.length} previously-imported dependencies no longer in this file</label>
+          )}
+          <div className="rows preview-rows">
+            {diff.changed.slice(0, 40).map(c => (
+              <div className="row" key={`c-${c.item.id}`}><div className="row-main">
+                <strong>{c.row.name}</strong>
+                <span className="muted small">{c.direction}: {formatVersion(c.item.version) || 'unpinned'} → {formatVersion(c.row.version) || 'unpinned'}</span></div>
+                <span className="pill band-watch">{c.direction}</span></div>
+            ))}
+            {diff.removed.slice(0, 40).map(i => (
+              <div className="row" key={`r-${i.id}`}><div className="row-main">
+                <strong>{i.name}</strong>
+                <span className="muted small">{formatVersion(i.version)} · was imported from {i.origin ?? 'this file'}, absent now{removeMissing ? ' · will be removed' : ' · kept unless you opt in above'}</span></div>
+                <span className="pill band-sunset">removed</span></div>
+            ))}
+            {diff.added.slice(0, 60).map((r, idx) => (
+              <div className="row" key={`a-${idx}`}><div className="row-main"><strong>{r.name}</strong>
+                <span className="muted small">{KIND_LABEL[r.kind]}{r.version ? ` · ${formatVersion(r.version)}` : ' · version not pinned'}{r.sunsetDate ? ` · sunset ${r.sunsetDate}` : ' · sunset unknown'}{eolSlugFor(r.name) ? ' · live EOL available' : ' · no live EOL source'}</span></div>
+                <span className="pill band-calm">new</span></div>
+            ))}
+            {diff.added.length > 60 && <p className="muted small">…and {diff.added.length - 60} more new.</p>}
+            {diff.unchanged.length > 0 && <p className="muted small">{diff.unchanged.length} already tracked at the same version — re-importing never duplicates them.</p>}
+          </div>
+        </>
       )}
     </section>
   );
 }
 
-function ProbeScreen({ items, onSaveProbe }: {
+function ProbeScreen({ items, onSaveProbe, onLiveCheck }: {
   items: Tracked[];
   onSaveProbe: (item: Tracked, patch: Partial<Tracked>, note: string) => void;
+  onLiveCheck: () => void;
 }) {
   const [product, setProduct] = useState('nodejs');
   const [version, setVersion] = useState('22');
@@ -482,13 +600,13 @@ function ProbeScreen({ items, onSaveProbe }: {
 
   async function runEol() {
     setBusy('eol'); setError('');
-    try { setEol(await fetchEol(product)); }
+    try { setEol(await fetchEol(product)); onLiveCheck(); }
     catch (e) { setError(e instanceof Error ? e.message : 'EOL lookup failed.'); setEol(null); }
     setBusy('');
   }
   async function runProbe() {
     setBusy('probe'); setError('');
-    try { setProbe(await probeSunsetHeaders(url)); }
+    try { setProbe(await probeSunsetHeaders(url)); onLiveCheck(); }
     catch (e) { setError(e instanceof Error ? e.message : 'Probe failed.'); setProbe(null); }
     setBusy('');
   }
@@ -587,19 +705,18 @@ function Vault({ items, setItems, notify, setNotify, toast }: {
       <div className="vault-grid">
         <div className="vault-card">
           <h3>Backup & export</h3>
+          <p className="muted small">Exports label SAMPLE records (sample column/flag) and strip unsafe links and embedded credentials. JSON backup restores exactly, including checklists, history and last-checked stamps.</p>
           <div className="card-actions">
-            <button className="btn small" onClick={() => download('versiondusk-backup.json', JSON.stringify(items, null, 2), 'application/json')}>JSON backup</button>
+            <button className="btn small" onClick={() => download('versiondusk-backup.json', serializeBackup(items), 'application/json')}>JSON backup</button>
             <button className="btn small" onClick={() => download('versiondusk-ledger.csv', toCsv(items), 'text/csv')}>CSV export</button>
             <button className="btn small ghost" onClick={() => fileRef.current?.click()}>Restore JSON…</button>
             <input ref={fileRef} type="file" accept=".json" hidden onChange={async e => {
               const f = e.target.files?.[0]; if (!f) return;
               try {
-                const data = JSON.parse(await f.text()) as unknown;
-                if (!Array.isArray(data)) throw new Error('bad');
-                const clean = data.map(normalizeTracked).filter((i): i is Tracked => i !== null);
+                const { items: clean, skipped } = parseBackup(await f.text());
                 if (!clean.length) throw new Error('bad');
                 setItems(() => clean);
-                toast(`Restored ${clean.length} records from backup${clean.length < data.length ? ` (${data.length - clean.length} invalid skipped)` : ''}.`);
+                toast(`Restored ${clean.length} records from backup${skipped ? ` (${skipped} invalid/duplicate skipped)` : ''}.`);
               } catch { toast('That file is not a VersionDusk JSON backup.'); }
             }} />
           </div>
@@ -627,7 +744,7 @@ function Vault({ items, setItems, notify, setNotify, toast }: {
             <button className="btn small ghost" onClick={() => { setItems(p => p.filter(i => !i.sample)); toast('Sample records cleared.'); }}>Clear samples</button>
             <button className="btn small danger" onClick={() => { if (confirm('Delete the whole ledger on this device? Export a backup first if unsure.')) { setItems(() => []); toast('Ledger cleared.'); } }}>Clear everything</button>
           </div>
-          <p className="muted small">{items.length} records · {items.filter(i => i.sample).length} samples · {items.filter(i => !i.sunsetDate && i.status !== 'done' && i.status !== 'ignored').length} without a sunset date · VersionDusk v0.2.0 (App #002, N152)</p>
+          <p className="muted small">{items.length} records · {items.filter(i => i.sample).length} samples · {items.filter(i => !i.sunsetDate && i.status !== 'done' && i.status !== 'ignored').length} without a sunset date · VersionDusk v0.3.0 (App #002, N152)</p>
         </div>
       </div>
     </section>
@@ -647,7 +764,8 @@ function Editor({ item, onClose, onSave, onDelete }: {
           <h2>{item.name ? item.name : 'Track a dependency'}</h2>
           <button className="btn small ghost" onClick={onClose}>Close ✕</button>
         </div>
-        <p className="muted small">{countdownText(draft)} · every date should trace to a source link or a live check.</p>
+        <p className="muted small">{countdownText(draft)} · every date should trace to a source link or a live check.
+          {draft.origin ? ` Imported from ${draft.origin}.` : ''}{draft.lastChecked ? ` Last live check ${draft.lastChecked.slice(0, 10)}${draft.sourceUrl ? ` · source ${safeUrl(draft.sourceUrl)}` : ''}.` : ''}</p>
         {draft.sample && (
           <div className="sample-banner"><span><strong>SAMPLE record</strong> — illustrative date. Editing it into a real record? Adopt it so “clear samples” keeps it.</span>
             <button className="btn small ghost" onClick={() => set({ sample: false })}>Make it mine</button></div>
@@ -717,7 +835,7 @@ function Editor({ item, onClose, onSave, onDelete }: {
 async function scheduleNotifications(items: Tracked[]): Promise<{ count: number; scheduled: boolean; permission: 'granted' | 'denied' | 'unknown' }> {
   const plan: { title: string; body: string; at: Date }[] = [];
   for (const i of items) {
-    if (i.status === 'done' || i.status === 'ignored' || !i.sunsetDate) continue;
+    if (i.sample || i.status === 'done' || i.status === 'ignored' || !i.sunsetDate) continue;
     for (const lead of [90, 30, 14, 7]) {
       const at = new Date(Date.parse(i.sunsetDate + 'T09:00:00') - lead * 86400000);
       if (at.getTime() > Date.now()) plan.push({ title: `VersionDusk: ${i.name} sunsets in ${lead} days`, body: `${i.name} ${formatVersion(i.version)} ends ${i.sunsetDate}.${i.replacement ? ` Move to ${i.replacement}.` : ''}`, at });

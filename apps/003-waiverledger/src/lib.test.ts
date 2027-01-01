@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
-  approveAndSupersede, approveWaiver, bandFor, closeWaiver, daysUntil, dedupeWaivers,
-  detectAndParseImport, effectiveStatus, expiryText, lintWaiver, newWaiver,
-  nextRegisterId, normalizeDate, parseCsvImport, parseMarkdownTable, renewWaiver,
-  renewalChainLength, residualScore, reviewAgenda, riskLevel, riskScore,
-  sampleWaivers, sanitizeWaiver, toCsv, type Waiver,
+  addRealRecords, applyKevMatches, approveAndSupersede, approveWaiver, bandFor,
+  checkEvidenceLink, checkKev, closeWaiver, daysUntil, dedupeImportRows,
+  dedupeWaivers, detectAndParseImport, effectiveStatus, expiryText, extractCveIds,
+  importRowsToWaivers, inherentScore, kevCacheFresh, lintWaiver, newWaiver,
+  nextRegisterId, normalizeDate, overdueDigest, overdueDigestCsv,
+  overdueDigestMarkdown, parseBackup, parseCsvImport, parseKevFeed,
+  parseMarkdownTable, redactSecrets, renewWaiver, renewalChainLength,
+  residualScore, reviewAgenda, riskLevel, riskScore, sampleWaivers,
+  sanitizeEvidenceLinks, sanitizeWaiver, serializeBackup, statusCounts, toCsv,
+  type Waiver,
 } from './lib';
 
 const FROM = '2026-12-23';
@@ -39,7 +44,11 @@ describe('expiry math', () => {
 describe('risk scoring', () => {
   it('score, clamping, bands', () => {
     expect(riskScore(4, 5)).toBe(20);
-    expect(riskScore(9, 0)).toBe(5);
+    // Missing/invalid inputs are unknown — never clamped to lowest/any score.
+    expect(riskScore(9, 0)).toBeNull();
+    expect(riskScore(null, 5)).toBeNull();
+    expect(riskScore(3, null)).toBeNull();
+    expect(riskLevel(null)).toBe('unknown');
     expect(riskLevel(25)).toBe('critical');
     expect(riskLevel(12)).toBe('high');
     expect(riskLevel(6)).toBe('medium');
@@ -237,7 +246,8 @@ describe('audit fixes 2026-12-26', () => {
     const w = sanitizeWaiver({ id: 'EXC-1', status: 'bogus', inherentImpact: 99,
       history: [{ at: 'x', note: 'y' }, 'junk', { note: 3 }] });
     expect(w?.status).toBe('draft');
-    expect(w?.inherentImpact).toBe(5);
+    expect(w?.inherentImpact).toBeNull(); // 99 is invalid = unknown, not clamped
+    expect(w?.riskScored).toBe(false);
     expect(w?.history).toHaveLength(1);
     const { items, dropped } = dedupeWaivers([base(), base(), base({ id: 'EXC-2026-002' })]);
     expect(items).toHaveLength(2);
@@ -259,5 +269,208 @@ describe('audit fixes 2026-12-26', () => {
     // Relative dates: a year later the same shapes hold.
     const later = sampleWaivers('2027-12-23');
     expect(effectiveStatus(later[0], '2027-12-23')).toBe('expired');
+  });
+});
+
+describe('advance pass v0.3.0', () => {
+  it('pending/draft past expiry read expired in effective status and counts', () => {
+    const pending = base({ id: 'EXC-P', status: 'pending', expiryDate: '2026-12-01' });
+    const draft = base({ id: 'EXC-D', status: 'draft', expiryDate: '2026-12-01' });
+    const closed = base({ id: 'EXC-C', status: 'closed', expiryDate: '2026-12-01' });
+    expect(effectiveStatus(pending, FROM)).toBe('expired');
+    expect(effectiveStatus(draft, FROM)).toBe('expired');
+    expect(effectiveStatus(closed, FROM)).toBe('closed');
+    const counts = statusCounts([pending, draft, closed, base(),
+      ...sampleWaivers(FROM)], FROM);
+    expect(counts.expired).toBe(2); // samples excluded from totals
+    expect(counts.approved).toBe(1);
+    expect(counts.closed).toBe(1);
+  });
+
+  it('sample purge on first real import/add; empty/sample adds purge nothing', () => {
+    const samples = sampleWaivers(FROM);
+    const real = base();
+    const added = addRealRecords(samples, [real]);
+    expect(added.purgedSamples).toBe(samples.length);
+    expect(added.items).toEqual([real]);
+    expect(addRealRecords(samples, []).purgedSamples).toBe(0);
+    expect(addRealRecords(samples, [samples[0]]).purgedSamples).toBe(0);
+    // CSV export labels samples instead of passing them as real rows.
+    expect(toCsv(samples.slice(0, 1))).toContain('SAMPLE');
+    expect(toCsv([real])).not.toContain('SAMPLE');
+  });
+
+  it('missing risk inputs read unknown everywhere, never low/0', () => {
+    const w = base({ inherentLikelihood: null, residualImpact: null, riskScored: false });
+    expect(inherentScore(w)).toBeNull();
+    expect(residualScore(w)).toBeNull();
+    expect(codes(w)).toContain('unscored-risk');
+    expect(codes(w)).not.toContain('residual-high');
+    expect(codes(w)).not.toContain('implausible-scoring');
+    // Legacy placeholder numbers with riskScored=false still read unknown.
+    expect(residualScore(base({ riskScored: false }))).toBeNull();
+    // Exported blank, and re-import stays unknown.
+    const rows = parseCsvImport(toCsv([w]));
+    expect(rows[0].inherentLikelihood).toBeNull();
+    expect(rows[0].residualImpact).toBeNull();
+    // Invalid imported score is unknown, not clamped.
+    const bad = parseCsvImport('id,title,inherent likelihood\nEXC-1,X,99\n');
+    expect(bad[0].inherentLikelihood).toBeNull();
+  });
+
+  it('evidence links: javascript:/data: stripped and rejected, http kept', () => {
+    const dirty = 'javascript:alert(1)\ndata:text/html;base64,x\nfile:///etc/passwd\nhttps://example.invalid/ok';
+    expect(sanitizeEvidenceLinks(dirty)).toBe('https://example.invalid/ok');
+    expect(sanitizeWaiver({ id: 'EXC-1', evidenceLinks: dirty })?.evidenceLinks)
+      .toBe('https://example.invalid/ok');
+    expect(toCsv([base({ evidenceLinks: dirty })])).not.toContain('javascript:');
+    expect(newWaiver({ evidenceLinks: dirty }).evidenceLinks)
+      .toBe('https://example.invalid/ok');
+  });
+
+  it('evidence liveness: HEAD, GET fallback, failure=unknown, never approves', async () => {
+    const calls: string[] = [];
+    const fetcher = async (_u: string, init?: RequestInit) => {
+      calls.push(init?.method ?? 'GET');
+      return new Response(null, { status: init?.method === 'HEAD' ? 405 : 200 });
+    };
+    const live = await checkEvidenceLink('https://example.invalid/e', fetcher as never,
+      () => '2026-12-23T00:00:00.000Z');
+    expect(calls).toEqual(['HEAD', 'GET']);
+    expect(live.status).toBe('live');
+    expect(live.autoApproved).toBe(false);
+    const gone = await checkEvidenceLink('https://example.invalid/e',
+      (async () => new Response(null, { status: 404 })) as never);
+    expect(gone.status).toBe('unreachable');
+    const blocked = await checkEvidenceLink('https://example.invalid/e',
+      (async () => new Response(null, { status: 403 })) as never);
+    expect(blocked.status).toBe('unknown'); // answered but unverifiable: not a pass
+    const failed = await checkEvidenceLink('https://example.invalid/e',
+      (async () => { throw new Error('CORS'); }) as never);
+    expect(failed.status).toBe('unknown');
+    expect(failed.detail).toContain('never approves');
+    const rejected = await checkEvidenceLink('javascript:alert(1)',
+      (async () => { throw new Error('must not fetch'); }) as never);
+    expect(rejected.status).toBe('rejected');
+  });
+
+  it('overdue digest: escalation list, samples excluded, MD/CSV escaped, secrets redacted', () => {
+    const overdue = base({ id: 'EXC-OLD', status: 'pending', expiryDate: '2026-12-01',
+      title: 'Pipe | <b>title</b> password=hunter2', approver: '', riskOwner: '',
+      residualLikelihood: null, residualImpact: null, riskScored: false,
+      cveIds: 'CVE-2026-12345' });
+    const future = base({ id: 'EXC-NEW', expiryDate: '2027-06-01', assetScope: 'Other' });
+    const digest = overdueDigest([overdue, future, ...sampleWaivers(FROM)], FROM);
+    expect(digest.entries.map(e => e.id)).toEqual(['EXC-OLD']);
+    expect(digest.entries[0].effectiveStatus).toBe('expired'); // pending past expiry
+    expect(digest.entries[0].daysOverdue).toBe(22);
+    expect(digest.entries[0].residualRisk).toContain('unknown');
+    expect(digest.entries[0].escalation).toContain('no approver');
+    expect(digest.excludedSamples).toBeGreaterThan(0);
+    const md = overdueDigestMarkdown([overdue, ...sampleWaivers(FROM)], FROM);
+    expect(md).toContain('Pipe \\| &lt;b&gt;title&lt;/b&gt;');
+    expect(md).not.toContain('hunter2');
+    expect(md).toContain('[REDACTED]');
+    expect(md).toContain('SAMPLE record(s) excluded');
+    expect(md).not.toContain('EXC-SAMPLE');
+    const csv = overdueDigestCsv([overdue], FROM);
+    expect(csv).toContain('EXC-OLD');
+    expect(csv).not.toContain('hunter2');
+    expect(overdueDigestMarkdown([future], FROM)).toContain('No overdue');
+  });
+
+  it('secret redaction in CSV export (hostile)', () => {
+    const w = base({ notes: 'api_key=sk-1234567890abcdefghij Bearer abcdefghijklmnop',
+      evidenceLinks: 'https://example.invalid/e?token=supersecretvalue' });
+    const csv = toCsv([w]);
+    expect(csv).not.toContain('supersecretvalue');
+    expect(csv).not.toContain('abcdefghijklmnop');
+    expect(csv).toContain('[REDACTED]');
+    expect(redactSecrets('password: hunter2')).not.toContain('hunter2');
+  });
+
+  it('re-import dedupe by id and by fingerprint; import keeps unknown risk', () => {
+    const csv = 'title,policy,asset,expires\nLegacy VPN,POL-1,Gateway,2027-03-01\n';
+    const rows = parseCsvImport(csv);
+    const first = importRowsToWaivers(rows, [], 'Tester', 'csv');
+    expect(first[0].riskScored).toBe(false);
+    expect(residualScore(first[0])).toBeNull();
+    const again = dedupeImportRows(parseCsvImport(csv), first);
+    expect(again.fresh).toHaveLength(0);
+    expect(again.duplicates).toBe(1);
+    const withId = parseCsvImport('id,title\nEXC-1,A\nEXC-1,A again\n');
+    expect(dedupeImportRows(withId, []).fresh).toHaveLength(1);
+  });
+
+  it('backup restore round-trip incl. unknown risk, KEV flag, sample purge', () => {
+    const w = base({ residualLikelihood: null, riskScored: false,
+      cveIds: 'CVE-2026-12345', kevCveIds: ['CVE-2026-12345'],
+      kevCheckedAt: '2026-12-23T00:00:00.000Z',
+      kevSource: 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json' });
+    const restored = parseBackup(serializeBackup([w, ...sampleWaivers(FROM)]));
+    expect(restored.items).toHaveLength(1); // samples purged, real present
+    expect(restored.purgedSamples).toBe(sampleWaivers(FROM).length);
+    expect(restored.items[0].id).toBe(w.id);
+    expect(restored.items[0].residualLikelihood).toBeNull();
+    expect(restored.items[0].kevCveIds).toEqual(['CVE-2026-12345']);
+    expect(restored.items[0].history).toEqual(w.history);
+    // Pre-rename backup still restores; foreign backup throws.
+    expect(parseBackup(JSON.stringify({ app: 'WaiverLedger', items: [w] })).items)
+      .toHaveLength(1);
+    expect(() => parseBackup(JSON.stringify({ app: 'Other', items: [w] }))).toThrow();
+  });
+
+  const kevFeed = { catalogVersion: '2026.12.23', vulnerabilities: [
+    { cveID: 'CVE-2026-12345', vulnerabilityName: 'Test vuln',
+      dateAdded: '2026-12-20', dueDate: '2027-01-10' }] };
+
+  it('KEV match reopens/flags for re-approval, idempotent, source+checked-at', () => {
+    const w = base({ cveIds: 'cve-2026-12345' });
+    expect(extractCveIds(w)).toEqual(['CVE-2026-12345']);
+    const snap = parseKevFeed(kevFeed, '2026-12-23T10:00:00.000Z');
+    const once = applyKevMatches([w], snap);
+    expect(once.matchedIds).toEqual([w.id]);
+    expect(once.items[0].needsReapproval).toBe(true);
+    expect(once.items[0].status).toBe('approved'); // flagged, not auto-closed
+    expect(once.items[0].kevSource).toContain('cisa.gov');
+    expect(once.items[0].kevCheckedAt).toBe('2026-12-23T10:00:00.000Z');
+    expect(codes(once.items[0])).toContain('kev-listed');
+    const twice = applyKevMatches(once.items, snap);
+    expect(twice.items[0].history).toHaveLength(once.items[0].history.length);
+    // Closed record: flagged, status not resurrected.
+    const closed = applyKevMatches([base({ status: 'closed', outcome: 'remediated',
+      cveIds: 'CVE-2026-12345' })], snap);
+    expect(closed.items[0].status).toBe('closed');
+    expect(closed.items[0].kevCveIds).toEqual(['CVE-2026-12345']);
+  });
+
+  it('KEV inverse: CVE not in KEV stays unflagged; failure = unknown, unchanged', async () => {
+    const w = base({ cveIds: 'CVE-2026-99999' });
+    const snap = parseKevFeed(kevFeed, '2026-12-23T10:00:00.000Z');
+    const inverse = applyKevMatches([w], snap);
+    expect(inverse.matchedIds).toEqual([]);
+    expect(inverse.items[0]).toBe(w); // untouched
+    expect(codes(w)).not.toContain('kev-listed');
+
+    const okFetcher = async () => new Response(JSON.stringify(kevFeed), { status: 200 });
+    const ok = await checkKev([base({ cveIds: 'CVE-2026-12345' })],
+      { fetcher: okFetcher as never, now: () => '2026-12-23T10:00:00.000Z' });
+    expect(ok.status).toBe('ok');
+    expect(ok.matchedIds).toHaveLength(1);
+    // Fresh cache is used without fetching.
+    expect(kevCacheFresh(ok.snapshot, Date.parse('2026-12-23T11:00:00.000Z'))).toBe(true);
+    const cached = await checkKev([w], { cache: ok.snapshot,
+      nowMs: Date.parse('2026-12-23T11:00:00.000Z'),
+      fetcher: (async () => { throw new Error('must not fetch'); }) as never });
+    expect(cached.fromCache).toBe(true);
+    // Failure: unknown, source+attempt labelled, items unchanged.
+    const failed = await checkKev([w], { force: true, cache: ok.snapshot,
+      now: () => '2026-12-25T10:00:00.000Z',
+      fetcher: (async () => { throw new Error('offline'); }) as never });
+    expect(failed.status).toBe('unknown');
+    expect(failed.items[0]).toBe(w);
+    expect(failed.detail).toContain('UNKNOWN');
+    expect(failed.detail).toContain('cisa.gov');
+    expect(failed.checkedAt).toBe('2026-12-25T10:00:00.000Z');
   });
 });

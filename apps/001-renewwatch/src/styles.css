@@ -166,3 +166,16 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   .empty-actions .btn{flex:1 1 100%;padding:13px}
   .toolbar select{flex:1}
 }
+
+/* --- advance pass: readiness, probe diff --- */
+.readiness{border-left:4px solid var(--watch)}
+.readiness .section-stamp{margin-top:0}
+.guard.readiness-at-risk{border-color:var(--critical);background:var(--critical-bg)}
+.guard.readiness-ready{border-color:var(--watch);background:var(--watch-bg)}
+.guard.readiness-unknown{border-color:var(--warning);background:var(--warning-bg)}
+.diff{margin:4px 0;font-size:13px}
+.diff-changed{color:var(--critical);font-weight:600}
+.diff-unknown{color:var(--warning);font-weight:600}
+.diff-unchanged{color:var(--watch)}
+.diff-new{color:var(--cobalt);font-weight:600}
+@media (prefers-reduced-motion:reduce){.band-card{transition:none}}

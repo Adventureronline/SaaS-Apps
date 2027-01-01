@@ -24,7 +24,7 @@ describe('licence class', () => {
   it('classifies permissive/restrictive/unknown', () => {
     expect(licenceClass('apache-2.0')).toBe('permissive');
     expect(licenceClass('mit')).toBe('permissive');
-    expect(licenceClass('cc-by-nc-4.0')).toBe('restrictive');
+    expect(licenceClass('cc-by-nc-4.0')).toBe('non-commercial');
     expect(licenceClass('')).toBe('unknown');
     expect(licenceClass('unknown')).toBe('unknown');
   });
@@ -37,7 +37,7 @@ describe('governance lint', () => {
   });
   it('flags high-risk use without oversight + restrictive licence', () => {
     const e = m({ owner: 'HR', purpose: 'credit scoring', humanOversight: '', licence: 'cc-by-nc-4.0', version: '1.0', reviewDate: '2027-06-01', deployment: 'api' });
-    expect(rules(e)).toEqual(expect.arrayContaining(['high-risk-no-oversight', 'licence-restrictive']));
+    expect(rules(e)).toEqual(expect.arrayContaining(['high-risk-no-oversight', 'licence-non-commercial']));
   });
   it('clean approved model has no flags; retired never flags', () => {
     const e = m({ owner: 'Team', approvalStatus: 'approved', approver: 'Board', licence: 'mit', version: '2.0', reviewDate: '2027-06-01', deployment: 'api', purpose: 'search' });
@@ -101,10 +101,10 @@ describe('samples + ids', () => {
     const rules = (i: number) => lintModel(s[i], s, '2026-12-26').map(f => f.rule);
     expect(rules(2)).toEqual(expect.arrayContaining(['no-owner', 'unapproved-sensitive-data', 'review-overdue', 'unpinned-version']));
     expect(rules(3)).toContain('licence-restrictive');       // OpenRAIL
-    expect(rules(4)).toContain('licence-restrictive');       // Llama community licence
+    expect(rules(4)).toContain('licence-proprietary');       // Llama community terms
     expect(rules(5)).toEqual(expect.arrayContaining(['review-overdue', 'stale-upstream']));
-    expect(rules(6)).toEqual(expect.arrayContaining(['unapproved-sensitive-data', 'licence-restrictive'])); // proprietary API
-    expect(rules(7)).toEqual(expect.arrayContaining(['high-risk-no-oversight', 'licence-restrictive']));
+    expect(rules(6)).toEqual(expect.arrayContaining(['unapproved-sensitive-data', 'licence-proprietary', 'deprecation-soon'])); // proprietary API + EOL
+    expect(rules(7)).toEqual(expect.arrayContaining(['high-risk-no-oversight', 'licence-non-commercial']));
     // review dates move with "today", never hard-coded stale
     expect(samples('2027-06-01')[2].reviewDate).toBe('2027-05-18');
     expect(nextId(s)).toBe('MDL-001'); // sample ids do not consume register numbers
@@ -119,12 +119,12 @@ describe('audit regressions', () => {
     expect(reviewText({ reviewDate: '2026-13-01' }, '2026-12-26')).toBe('invalid review date');
     expect(todayISO(new Date(2026, 11, 26, 23, 59))).toBe('2026-12-26');
   });
-  it('licence: proprietary/llama restrictive, unrecognised unknown, cc-by permissive', () => {
-    expect(licenceClass('proprietary')).toBe('restrictive');
-    expect(licenceClass('llama3.1')).toBe('restrictive');
+  it('licence: proprietary/llama proprietary, unrecognised unknown, cc-by permissive', () => {
+    expect(licenceClass('proprietary')).toBe('proprietary');
+    expect(licenceClass('llama3.1')).toBe('proprietary');
     expect(licenceClass('openrail++')).toBe('restrictive');
     expect(licenceClass('cc-by-4.0')).toBe('permissive');
-    expect(licenceClass('cc-by-sa-4.0')).toBe('restrictive');
+    expect(licenceClass('cc-by-sa-4.0')).toBe('copyleft');
     expect(licenceClass('some-custom-terms')).toBe('unknown');
     expect(licenceClass('custom')).toBe('unknown');
   });
@@ -147,7 +147,8 @@ describe('audit regressions', () => {
   it('CSV round-trip keeps downloads/likes/sample/approvalVerified', () => {
     const e = m({ name: 'Embedder', downloads: 1234567, likes: 42, sample: true,
       approvalStatus: 'approved', approver: 'Board', approvalVerified: false, licence: 'mit' });
-    const back = entryFromRow(parseCsv(toCsv([e]))[0]);
+    expect(toCsv([e])).not.toContain('Embedder'); // samples excluded from exports by default
+    const back = entryFromRow(parseCsv(toCsv([e], { includeSamples: true }))[0]);
     expect(back?.downloads).toBe(1234567); expect(back?.likes).toBe(42);
     expect(back?.sample).toBe(true); expect(back?.approvalVerified).toBe(false);
   });
@@ -196,7 +197,7 @@ describe('live lookup input + licence honesty', () => {
       cardData: { license: 'other', license_name: 'flux-1-dev-non-commercial-license' },
       tags: ['license:other'] });
     expect(meta?.licence).toBe('flux-1-dev-non-commercial-license');
-    expect(licenceClass(meta!.licence)).toBe('restrictive');
+    expect(licenceClass(meta!.licence)).toBe('non-commercial');
     expect(meta?.downloadsAllTime).toBe(9000000);
     expect(meta?.gated).toBe(true);
   });
@@ -208,5 +209,141 @@ describe('hf api url', () => {
     expect(u).toContain('/api/models/Qwen/Qwen2.5-7B-Instruct?');
     expect(u).toContain('expand[]=downloadsAllTime');
     expect(u).toContain('expand[]=cardData');
+  });
+});
+
+describe('advance pass: licence classes are not inverses of each other', () => {
+  it('GPL/MPL/CC-BY-SA are copyleft, never non-commercial or proprietary', () => {
+    for (const l of ['gpl-3.0', 'agpl-3.0', 'lgpl-2.1', 'mpl-2.0', 'cc-by-sa-4.0', 'epl-2.0'])
+      expect(licenceClass(l), l).toBe('copyleft');
+    for (const l of ['cc-by-nc-4.0', 'cc-by-nc-sa-4.0', 'flux-1-dev-non-commercial-license', 'research-only'])
+      expect(licenceClass(l), l).toBe('non-commercial');
+    for (const l of ['proprietary', 'llama3.1', 'gemma', 'commercial'])
+      expect(licenceClass(l), l).toBe('proprietary');
+    for (const l of ['apache-2.0', 'mit', 'bsd-3-clause', 'cc-by-4.0', 'cc0-1.0'])
+      expect(licenceClass(l), l).toBe('permissive');
+    expect(licenceClass('cc-by-nd-4.0')).toBe('restrictive');
+    // copyleft lint says commercial use is generally allowed, not banned
+    const e = m({ owner: 'T', purpose: 'search', licence: 'gpl-3.0', version: '1',
+      reviewDate: '2027-06-01', deployment: 'api' });
+    const flags = lintModel(e, [e], '2026-12-26');
+    expect(flags.map(f => f.rule)).toContain('licence-copyleft');
+    expect(flags.map(f => f.rule)).not.toContain('licence-non-commercial');
+    expect(flags.find(f => f.rule === 'licence-copyleft')!.message).toContain('commercial use is generally allowed');
+  });
+  it('unknown licence never passes', () => {
+    for (const l of ['', 'unknown', 'other', 'some-custom-terms']) {
+      const e = m({ owner: 'T', purpose: 'x', licence: l, version: '1', reviewDate: '2027-06-01', deployment: 'api' });
+      expect(lintModel(e, [e], '2026-12-26').map(f => f.rule), l).toContain('licence-unknown');
+    }
+  });
+});
+describe('advance pass: OpenRouter live catalogue', () => {
+  it('parses pricing per 1M, expiration, source+checked-at; junk = empty/unknown', async () => {
+    const { parseOpenRouterModels, entryFromOpenRouter, searchOpenRouter, formatPricePer1M } = await import('./lib');
+    const models = parseOpenRouterModels({ data: [
+      { id: 'openai/gpt-4o', name: 'OpenAI: GPT-4o', context_length: 128000,
+        pricing: { prompt: '0.0000025', completion: '0.00001' }, expiration_date: null, hugging_face_id: null },
+      { id: 'vendor/old-model', name: 'Old', pricing: { prompt: '0', completion: 'junk' },
+        expiration_date: '2027-03-01T00:00:00Z' },
+      { id: 'no-slash' }, null, { name: 'x' },
+    ] }, '2027-01-01T00:00:00Z');
+    expect(models).toHaveLength(2);
+    expect(models[0]).toMatchObject({ pricePromptPer1M: 2.5, priceCompletionPer1M: 10,
+      source: 'OpenRouter', checkedAt: '2027-01-01T00:00:00Z', provider: 'openai' });
+    expect(models[1].pricePromptPer1M).toBe(0);            // genuinely free
+    expect(models[1].priceCompletionPer1M).toBeNull();     // junk = unknown, not 0
+    expect(models[1].expirationDate).toBe('2027-03-01');
+    expect(formatPricePer1M(null)).toBe('unknown');
+    expect(parseOpenRouterModels(null)).toEqual([]);
+    expect(parseOpenRouterModels({ error: 'down' })).toEqual([]);
+    expect(searchOpenRouter(models, 'GPT')).toHaveLength(1);
+    const e = entryFromOpenRouter(models[1]);
+    expect(e).toMatchObject({ providerModelId: 'vendor/old-model', deployment: 'api',
+      licence: 'unknown', deprecationDate: '2027-03-01', priceSource: 'OpenRouter' });
+    // unknown licence on a provider card is flagged, never a pass
+    expect(lintModel(e, [e], '2027-01-01').map(f => f.rule))
+      .toEqual(expect.arrayContaining(['licence-unknown', 'deprecation-soon']));
+  });
+});
+describe('advance pass: deprecation/EOL warnings', () => {
+  const base = { owner: 'T', purpose: 'x', licence: 'mit', version: '1', reviewDate: '2027-12-01', deployment: 'api' as const };
+  it('approaching, past, invalid, and far-off dates', () => {
+    const rules = (d: string) => lintModel(m({ ...base, deprecationDate: d }), [m({})], '2027-01-01').map(f => f.rule);
+    expect(rules('2027-02-15')).toContain('deprecation-soon');
+    expect(rules('2026-12-01')).toContain('deprecation-passed');
+    expect(rules('next year')).toContain('deprecation-date-invalid');
+    expect(rules('2028-06-01')).not.toContain('deprecation-soon');
+    expect(rules('')).toEqual([]);
+  });
+});
+describe('advance pass: live re-check diff + failure honesty', () => {
+  it('diff shows licence/gated/downloads/price changes; unknowns claim nothing', async () => {
+    const { diffLiveCheck, applyLiveCheck, markCheckFailed } = await import('./lib');
+    const e = m({ hfId: 'org/model', licence: 'mit', gated: false, downloads: 100,
+      pricePromptPer1M: 2.5, deprecationDate: '' });
+    const diff = diffLiveCheck(e, { licence: 'apache-2.0', gated: true, downloads: 250,
+      pricePromptPer1M: 3, deprecationDate: '2027-05-01', likes: null });
+    expect(diff.join(' ')).toContain('licence: mit → apache-2.0');
+    expect(diff.join(' ')).toContain('gated: no → yes');
+    expect(diff.join(' ')).toContain('downloads (30d): 100 → 250');
+    expect(diff.join(' ')).toContain('prompt price');
+    expect(diff.join(' ')).not.toContain('likes');
+    const { entry } = applyLiveCheck(e, { licence: 'unknown', downloads: null, source: 'Hugging Face' }, '2027-01-02T00:00:00Z');
+    expect(entry.licence).toBe('mit');        // unknown never overwrites a known fact
+    expect(entry.downloads).toBe(100);
+    expect(entry.liveCheckedAt).toBe('2027-01-02T00:00:00Z');
+    expect(entry.checkDiff).toEqual([]);
+    const changed = applyLiveCheck(e, { licence: 'gpl-3.0', source: 'Hugging Face' }).entry;
+    expect(lintModel(changed, [changed], '2027-01-01').map(f => f.rule)).toContain('upstream-changed');
+    const failed = markCheckFailed(e, 'offline');
+    expect(failed.licence).toBe('mit'); expect(failed.downloads).toBe(100);
+    expect(failed.liveCheckError).toBe('offline');
+  });
+});
+describe('advance pass: samples, dedupe, totals, backup, hostile export', () => {
+  it('first real entry auto-clears samples; re-import dedupes; totals exclude samples', async () => {
+    const { mergeEntries, registerStats } = await import('./lib');
+    const real = m({ id: 'MDL-001', name: 'Real', hfId: 'org/real', owner: 'T', licence: 'mit',
+      version: '1', reviewDate: '2027-06-01', deployment: 'api', purpose: 'x' });
+    const r1 = mergeEntries(samples('2027-01-01'), [real]);
+    expect(r1.samplesCleared).toBe(8); expect(r1.items).toHaveLength(1);
+    const r2 = mergeEntries(r1.items, [real, { ...real, id: 'MDL-999' }]); // re-import same file
+    expect(r2.added).toBe(0); expect(r2.skipped).toBe(2); expect(r2.items).toHaveLength(1);
+    const stats = registerStats([...samples('2027-01-01'), real], '2027-01-01');
+    expect(stats.catalogued).toBe(1); expect(stats.samples).toBe(8);
+    expect(stats.unowned).toBe(0); // sample unowned card not in totals
+  });
+  it('backup round-trips real entries, drops samples/secrets/unsafe links; old format restores', async () => {
+    const { makeBackup, parseBackup, safeUrl, redactSecrets } = await import('./lib');
+    const real = m({ id: 'MDL-001', name: 'Real', provider: 'P', licence: 'mpl-2.0',
+      deprecationDate: '2027-09-01', providerModelId: 'vendor/model', pricePromptPer1M: 1.25,
+      priceSource: 'OpenRouter', priceCheckedAt: '2027-01-01T00:00:00Z',
+      sourceUrl: 'javascript:alert(1)', notes: 'key sk-or-v1-abcdefgh12345678 and hf_abcdefgh12345678' });
+    const backup = makeBackup([real, ...samples('2027-01-01')]);
+    expect(backup).not.toContain('SAMPLE scenario');
+    expect(backup).not.toContain('sk-or-v1-');
+    expect(backup).not.toContain('hf_abcdefgh');
+    expect(backup).not.toContain('javascript:');
+    const restored = parseBackup(backup);
+    expect(restored).toHaveLength(1);
+    expect(restored[0]).toMatchObject({ name: 'Real', licence: 'mpl-2.0',
+      deprecationDate: '2027-09-01', providerModelId: 'vendor/model', pricePromptPer1M: 1.25 });
+    expect(parseBackup(JSON.stringify([real, real]))).toHaveLength(1); // old array + dedupe
+    expect(safeUrl('https://example.com/x')).toBe('https://example.com/x');
+    expect(safeUrl('data:text/html;base64,x')).toBe('');
+    expect(redactSecrets('api_key=supersecretvalue')).toBe('api_key=[redacted]');
+    const csv = toCsv([m({ name: 'X', sourceUrl: 'javascript:alert(1)', notes: 'Bearer abcdefgh12345678' })]);
+    expect(csv).not.toContain('javascript:'); expect(csv).not.toContain('abcdefgh12345678');
+  });
+  it('CSV round-trips new advance fields', () => {
+    const e = m({ name: 'Priced', licence: 'gpl-3.0', deprecationDate: '2027-09-01', gated: true,
+      providerModelId: 'vendor/model', pricePromptPer1M: 2.5, priceCompletionPer1M: 10,
+      priceSource: 'OpenRouter', priceCheckedAt: '2027-01-01T00:00:00Z' });
+    const back = entryFromRow(parseCsv(toCsv([e]))[0]);
+    expect(back).toMatchObject({ licence: 'gpl-3.0', deprecationDate: '2027-09-01', gated: true,
+      providerModelId: 'vendor/model', pricePromptPer1M: 2.5, priceCompletionPer1M: 10,
+      priceSource: 'OpenRouter' });
+    expect(normalizeEntry({ name: 'X', sourceUrl: 'javascript:alert(1)' })?.sourceUrl).toBe('');
   });
 });
