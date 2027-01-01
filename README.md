@@ -10,7 +10,7 @@ real input, tests, and a GitHub Release with installers.
 > **v0.2.0 deep-fix pass (2026-12-26):** Apps 001–019 audited for core-result
 > accuracy on real inputs, realistic data, better UI, and renamed where names
 > repeated ("Ledger" ×9). Apps 001–019 links point at v0.2.0; Apps 020–025
-> point at v0.1.0 (020–022 released 2026-12-27, 024–028 released 2026-12-31…2027-01-01;
+> point at v0.1.0 (020–022 released 2026-12-27, 024–031 released 2026-12-31…2027-01-01;
 > 023 ModelMeter v0.1.1 released 2027-01-01, date-aware Gemini pricing).
 
 Installers are **not** inside the code folders — they are on each app's
@@ -46,6 +46,9 @@ Installers are **not** inside the code folders — they are on each app's
 | **026 VendorGate** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/vendorgate-v0.1.0/VendorGate-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/vendorgate-v0.1.0/VendorGate_0.1.0_x64-setup.exe) |
 | **027 FreshPipe** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/freshpipe-v0.1.0/FreshPipe-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/freshpipe-v0.1.0/FreshPipe_0.1.0_x64-setup.exe) |
 | **028 CredCensus** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/credcensus-v0.1.0/CredCensus-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/credcensus-v0.1.0/CredCensus_0.1.0_x64-setup.exe) |
+| **029 ProbeDeck** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/probedeck-v0.1.0/ProbeDeck-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/probedeck-v0.1.0/ProbeDeck_0.1.0_x64-setup.exe) |
+| **030 OutputAutopsy** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/outputautopsy-v0.1.0/OutputAutopsy-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/outputautopsy-v0.1.0/OutputAutopsy_0.1.0_x64-setup.exe) |
+| **031 ScopeWhatIf** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/scopewhatif-v0.1.0/ScopeWhatIf-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/scopewhatif-v0.1.0/ScopeWhatIf_0.1.0_x64-setup.exe) |
 
 All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 Installers are unsigned (free-only), so Windows SmartScreen / Android
@@ -82,9 +85,12 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 023 | N139 | [ModelMeter](apps/023-modelmeter/) — LLM Cost & Token Budget Controller | A | Released v0.1.1, confirmed |
 | 024 | N145 | [RotateWise](apps/024-rotatewise/) — Secrets Rotation Orchestrator | A | Released v0.1.0, confirmed |
 | 025 | N135 | [RetentionRadar](apps/025-retentionradar/) — Data Retention Policy Enforcer | A | Released v0.1.0, confirmed |
-| 026 | — | [VendorGate](apps/026-vendorgate/) — AI Vendor Risk Gate | A | Released v0.1.0, awaiting check |
-| 027 | — | [FreshPipe](apps/027-freshpipe/) — Pipeline Freshness Monitor | A | Released v0.1.0, awaiting check |
-| 028 | — | [CredCensus](apps/028-credcensus/) — Credential Inventory | A | Released v0.1.0, awaiting check |
+| 026 | — | [VendorGate](apps/026-vendorgate/) — AI Vendor Risk Gate | A | Released v0.1.0, confirmed |
+| 027 | — | [FreshPipe](apps/027-freshpipe/) — Pipeline Freshness Monitor | A | Released v0.1.0, confirmed |
+| 028 | — | [CredCensus](apps/028-credcensus/) — Credential Inventory | A | Released v0.1.0, confirmed |
+| 029 | — | [ProbeDeck](apps/029-probedeck/) — AI Agent Testing Deck (zero-call core, BYOK live run) | A | Released v0.1.0, awaiting check |
+| 030 | — | [OutputAutopsy](apps/030-outputautopsy/) — AI Output Incident (zero-call core, BYOK draft) | A | Released v0.1.0, awaiting check |
+| 031 | — | [ScopeWhatIf](apps/031-scopewhatif/) — Agent Permission Simulator (simulates, never executes) | A | Released v0.1.0, awaiting check |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
