@@ -1,4 +1,4 @@
-name: Build ShieldLedger
+name: Build ShieldLedger v0.3.0
 
 on:
   workflow_dispatch:
