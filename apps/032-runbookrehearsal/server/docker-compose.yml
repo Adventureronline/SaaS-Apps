@@ -1,0 +1,15 @@
+# Local dev: RunbookRehearsal API + PostgreSQL. Change password before non-local use.
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      DATABASE_URL: postgresql://runbookrehearsal:changeme@postgres:5432/runbookrehearsal
+    depends_on:
+      postgres: {condition: service_healthy}
+  postgres:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: runbookrehearsal, POSTGRES_PASSWORD: changeme, POSTGRES_DB: runbookrehearsal}
+    volumes: [pg-data:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL","pg_isready -U runbookrehearsal"], interval: 3s, timeout: 3s, retries: 10}
+volumes: {pg-data: {}}
