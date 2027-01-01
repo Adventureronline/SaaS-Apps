@@ -7,9 +7,9 @@ shows what's missing, expired, unapproved, or missing evidence.
 
 ## Download
 
-- Android: https://github.com/Adventureronline/SaaS-Apps/releases/download/docwarden-v0.2.0/app-debug.apk
-- Windows: https://github.com/Adventureronline/SaaS-Apps/releases/download/docwarden-v0.2.0/DocWarden_0.2.0_x64-setup.exe
-- Release: https://github.com/Adventureronline/SaaS-Apps/releases/tag/docwarden-v0.2.0
+- Android: https://github.com/Adventureronline/SaaS-Apps/releases/download/docwarden-v0.3.0/app-debug.apk
+- Windows: https://github.com/Adventureronline/SaaS-Apps/releases/download/docwarden-v0.3.0/DocWarden_0.3.0_x64-setup.exe
+- Release: https://github.com/Adventureronline/SaaS-Apps/releases/tag/docwarden-v0.3.0
 
 Unsigned builds: Windows SmartScreen "More info → Run anyway"; Android
 allow install from browser. Free-only direct downloads, no store listing.
@@ -19,13 +19,43 @@ allow install from browser. Free-only direct downloads, no store listing.
 - Register: title, type (AI Policy / DPIA / Model Card / Risk Assessment /
   Data Processing Record / Incident Plan / Transparency Notice / Human
   Oversight Plan), AI system, owner, approver, status, framework, control,
-  evidence link, expiry/review date.
+  evidence link, expiry/review date, document version, supersedes link,
+  system risk class, notes and live-pull provenance (source + checked-at).
+  Documents are edited in place (id and version-chain position kept; an
+  edit that breaks the approval gate returns the document to draft).
+- Risk classification drives required documents (EU AI Act style):
+  unacceptable/prohibited (no document set cures it), high (Model Card,
+  DPIA, Risk Assessment, Transparency Notice, Human Oversight Plan,
+  Incident Plan), limited (Model Card, Risk Assessment, Transparency
+  Notice), minimal (Model Card, Transparency Notice), unknown
+  (requirements unknown — never zero, never the full set). A minimal-risk
+  chatbot is no longer penalised like a high-risk hiring system;
+  conflicting classifications on one system read as unknown until
+  resolved. An empty register or no classified systems shows coverage as
+  **Not assessed**, never 0%.
+- Version chain: a document version can supersede an older one
+  (`supersedesId`); superseded documents leave current coverage/findings
+  but stay visible as history, and removing the superseding document
+  restores the older one. Self-supersede, cycles and dangling links are
+  rejected in the app/API and stripped (counted) on import.
+- EU AI Act timeline panel (Frameworks tab): dated milestones with
+  days-from-today and past/today/upcoming — entry into force 2024-08-01,
+  prohibited practices/AI literacy 2025-02-02, GPAI duties 2025-08-02,
+  general application + Art. 50 transparency 2026-08-02, Annex III
+  high-risk duties 2027-12-02 and Annex I 2028-08-02 (both deferred by
+  the Digital Omnibus, Regulation (EU) 2026/1744). Labelled "verify
+  against the official source" — a planning aid, not legal advice.
+- Hugging Face model-card pull: enter a public model id and DocWarden
+  fetches `https://huggingface.co/api/models/<id>` (no key), filing a
+  draft Model Card with licence, task, tags and source + checked-at
+  provenance. Ids are validated segment-by-segment and URL-encoded
+  (schemes, `..`, query/fragment injection rejected); a 404 or network
+  failure is reported as unknown and registers nothing — never fabricated.
 - Gap engine: expired, expiring ≤30d, missing/invalid expiry date, not
   approved, approved-but-incomplete, no owner, no approver, no/invalid
-  evidence link — plus missing required documents per AI system (Model
-  Card, DPIA, Risk Assessment, Transparency Notice, Human Oversight Plan;
-  drafts, expired and incomplete approvals don't count). Coverage %
-  headline.
+  evidence link, unknown/conflicting/prohibited risk classification —
+  plus missing required documents per classified AI system (drafts,
+  expired, superseded and incomplete approvals don't count).
 - Approval gate: a document cannot be approved without a title, AI system,
   named owner and approver (approver ≠ owner — no self-approval), a valid
   http(s) evidence link and a valid, in-date expiry (enforced in app and
@@ -60,26 +90,36 @@ allow install from browser. Free-only direct downloads, no store listing.
   AI-system names group case/space-insensitively for coverage, and type
   aliases ("model card", "DPIA", "ROPA"…) canonicalize so required-doc
   coverage counts them.
-- Onboarding: a 3-step getting-started panel on first run (register →
-  approve with proof → work the gap list) with Explore SAMPLE / Start blank
-  / Clear SAMPLE data. Start blank is also in Data, behind a confirm step;
-  clearing SAMPLE keeps your own documents.
-- SAMPLE register: 12 documents across 3 AI systems (Support Copilot,
-  Hiring Screener, Claims Triage Assistant), every title labelled SAMPLE,
+- Onboarding: a 3-step getting-started panel on first run (classify +
+  register → approve with proof → work the gap list) with Explore SAMPLE /
+  Start blank / Clear SAMPLE data. Start blank is also in Data, behind a
+  confirm step; clearing SAMPLE keeps your own documents.
+- SAMPLE isolation: SAMPLE data never mixes into totals, coverage,
+  findings or exports (the Archive shows a clearly labelled SAMPLE
+  preview instead), and the first real document, import or Hugging Face
+  pull auto-clears it. CSV/JSON exports contain real documents only;
+  a mixed backup restores real rows only.
+- SAMPLE register: 13 documents across 3 AI systems (limited-risk Support
+  Copilot incl. a superseded model-card v2.2, high-risk Hiring Screener
+  and Claims Triage Assistant), every title labelled SAMPLE,
   generated by `sampleDocs(now)` with expiry dates **relative to today** —
   expired, expiring ≤30d, healthy, draft, missing evidence/approver — so it
   shows the same realistic mix whenever it is loaded or restored instead of
   rotting into all-expired. Old fixed-date samples migrate automatically.
-- Search + filters (AI system, status incl. expired/expiring/invalid-date,
-  type), sort by expiry/title/system, result counts, labelled controls and
-  live-region status messages for screen readers.
+- Search + filters (AI system, status incl. expired/expiring/invalid-date/
+  current/superseded, type, framework), sort by expiry/title/system,
+  result counts, labelled controls and live-region status messages.
 - CSV import with proper quoted-field parsing (`""` escapes, multiline
   cells, BOM/CRLF) and comma/semicolon/tab delimiter auto-detection
   (EU-Excel semicolons work), spreadsheet header variants ("Document
   Title", "AI System", "Expiry Date", "Approved By"…), deduplication
-  within the file and against the register, invalid/ambiguous expiry
-  dates cleared and counted in an import report; formula-guarded, quoted
-  CSV export; JSON backup/restore with the same dedupe/gate checks and a
+  within the file and against the register (same title/type/system/version
+  dedupes; a new version coexists), invalid/ambiguous expiry dates
+  cleared and counted in an import report; unsafe evidence links
+  (javascript:/data:/file:) stripped on import/edit and never rendered or
+  exported; formula-guarded, quoted CSV export of real documents only;
+  JSON backup is a labelled wrapper (`app`/`version`/`exportedAt`) that
+  round-trips through restore with the same dedupe/gate checks and a
   confirm step before it replaces the register; printable report.
 
 ## Honest limits
@@ -98,11 +138,14 @@ NSIS/MSI for Releases · local-first on-device storage, JSON backup
 PC ↔ phone.
 
 Companion server (`server/`): Python FastAPI at parity with the app —
-same approval gate (incl. no self-approval), gap/coverage engine,
-audited framework labels and date rules (`/documents`,
-`/documents/{id}/approve` 409 gate, `/gaps`, `/frameworks`,
-`/frameworks/notes`, `/health`; duplicate title/type/system → 409,
-ambiguous expiry → 422). PostgreSQL `schema.sql` + SQLite fallback,
+same approval gate (incl. no self-approval), risk-driven gap/coverage
+engine (unknown coverage is `null`, never 0), version-chain validation,
+edit-in-place, unsafe-link stripping, audited framework labels and date
+rules (`/documents`, `PUT /documents/{id}`,
+`/documents/{id}/approve` 409 gate, `/gaps`, `/systems`, `/timeline`,
+`/frameworks`, `/frameworks/notes`, `/health` reporting version 0.3.0;
+duplicate title/type/system/version → 409, ambiguous expiry or bad
+supersedes link → 422). PostgreSQL `schema.sql` + SQLite fallback,
 Dockerfile + docker-compose (api + postgres). Run:
 `cd server && docker compose up --build`, docs at http://localhost:8000/docs.
-Tests: Vitest (`npm test`, 32) + pytest (`server/`, 7, relative dates).
+Tests: Vitest (`npm test`, 48) + pytest (`server/`, 10, relative dates).

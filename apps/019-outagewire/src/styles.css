@@ -40,3 +40,15 @@ a{color:#c1121f;font-weight:700}
 @media(max-width:640px){h1{font-size:40px}.stats{grid-template-columns:repeat(2,1fr)}.wrap{padding:16px}.row b{min-width:140px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media print{nav,.ticker,.msg,button,.presets,.form{display:none!important}.wrap{box-shadow:none}}
+.samplebanner{background:#fff3cd;border:3px dashed #b26a00;color:#5c3d00;font-family:Arial,sans-serif;font-weight:800;padding:12px 14px;margin:14px 0 4px}
+.components{margin:8px 0;font-family:Arial,sans-serif;font-size:14px}
+.components summary{cursor:pointer;font-weight:700;padding:6px 0}
+.components ul{list-style:none;margin:6px 0;padding:0;max-height:260px;overflow:auto;border:1px solid #ccc}
+.components li{display:flex;justify-content:space-between;gap:12px;padding:7px 10px;border-bottom:1px solid #eee;flex-wrap:wrap}
+.bars i.samplebar{opacity:.35}
+.filebtn{font-family:Arial,sans-serif;font-weight:700;background:#fff;border:2px solid #111;padding:8px 14px;cursor:pointer;display:inline-flex;align-items:center}
+.filebtn:hover{background:#111;color:#fff}
+.inlineform{flex:1 1 100%}
+.checklabel{display:flex!important;grid-template-columns:none;align-items:center;gap:8px}
+.checklabel input{width:auto}
+@media(max-width:640px){.components li{flex-direction:column;gap:2px}.toolbar .search{flex-basis:100%}}

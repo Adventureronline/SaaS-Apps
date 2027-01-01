@@ -52,3 +52,11 @@ footer{color:#5b7d94;margin-top:18px;font-size:13px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @media print{nav,.actions,.search,button{display:none!important}body{background:#fff}}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px;margin:10px 0}
+.form-grid label,.action-row label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#47708c;font-weight:600}
+.form-grid input,.form-grid select,.action-row input,.action-row select{padding:9px 12px;border:1px solid #bae6fd;border-radius:10px;font:inherit;background:#f8fcff;color:#0c2d48;min-width:0}
+.form-grid input:focus-visible,.form-grid select:focus-visible,.action-row input:focus-visible,.action-row select:focus-visible{outline:3px solid #38bdf8;outline-offset:2px}
+.action-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px;align-items:end;border-bottom:1px solid #e0f2fe;padding:10px 0}
+.action-title{overflow-wrap:anywhere;font-size:14px}
+.row-btns{display:flex;gap:6px;flex:none}
+.find .small{margin-left:6px}

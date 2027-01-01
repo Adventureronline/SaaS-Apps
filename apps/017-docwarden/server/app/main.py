@@ -14,14 +14,42 @@ from pydantic import BaseModel
 
 from . import db
 
-app = FastAPI(title="DocWarden API",
+VERSION = "0.3.0"
+app = FastAPI(title="DocWarden API", version=VERSION,
               description="AI compliance document register. Not legal advice.")
 
 TYPES = ["AI Policy", "DPIA", "Model Card", "Risk Assessment",
          "Data Processing Record", "Incident Plan", "Transparency Notice",
          "Human Oversight Plan"]
-REQUIRED = ["Model Card", "DPIA", "Risk Assessment", "Transparency Notice",
-            "Human Oversight Plan"]
+# Required documents follow the system's EU AI Act style risk class.
+# None = requirements unknown (unclassified) or prohibited (unacceptable):
+# never zero requirements, never met.
+REQUIRED_BY_RISK = {
+    "unacceptable": None,
+    "high": ["Model Card", "DPIA", "Risk Assessment", "Transparency Notice",
+             "Human Oversight Plan", "Incident Plan"],
+    "limited": ["Model Card", "Risk Assessment", "Transparency Notice"],
+    "minimal": ["Model Card", "Transparency Notice"],
+    "unknown": None,
+}
+REQUIRED = REQUIRED_BY_RISK["high"]
+RISK_LABELS = {"unacceptable": "Unacceptable (prohibited)", "high": "High risk",
+               "limited": "Limited risk (transparency duties)",
+               "minimal": "Minimal risk", "unknown": "Unknown — not classified"}
+EU_AI_ACT_TIMELINE = [
+    {"date": "2024-08-01", "label": "AI Act enters into force",
+     "detail": "Regulation (EU) 2024/1689 enters into force; phased application begins."},
+    {"date": "2025-02-02", "label": "Prohibited practices & AI literacy apply",
+     "detail": "Art. 5 bans and the Art. 4 AI-literacy duty apply."},
+    {"date": "2025-08-02", "label": "General-purpose AI (GPAI) model duties apply",
+     "detail": "Chapter V GPAI obligations apply."},
+    {"date": "2026-08-02", "label": "General application & Art. 50 transparency",
+     "detail": "The Regulation generally applies, including Art. 50 transparency duties."},
+    {"date": "2027-12-02", "label": "Annex III high-risk duties apply",
+     "detail": "Deferred by the Digital Omnibus (Regulation (EU) 2026/1744)."},
+    {"date": "2028-08-02", "label": "Annex I high-risk duties apply",
+     "detail": "Deferred by the Digital Omnibus (Regulation (EU) 2026/1744)."},
+]
 FRAMEWORKS = {
     "EU AI Act": [
         "Art. 6 — Risk classification (high-risk determination)",
@@ -263,9 +291,96 @@ def can_approve(d, today=None):
     return not approval_blockers(d, today)
 
 
+def canonical_risk(raw):
+    n = re.sub(r"[\s_-]+", " ", str(raw or "").strip().lower())
+    if n.startswith(("unacceptable", "prohibited", "banned")):
+        return "unacceptable"
+    if n.startswith("high"):
+        return "high"
+    if n.startswith(("limited", "transparency")):
+        return "limited"
+    if n.startswith(("minimal", "low")):
+        return "minimal"
+    return "unknown"
+
+
+UNSAFE_SCHEME = re.compile(r"^\s*(javascript|data|vbscript|file|blob)\s*:", re.I)
+
+
+def strip_unsafe_link(s):
+    return "" if UNSAFE_SCHEME.match(str(s or "")) else str(s or "").strip()
+
+
+def is_sample(d):
+    return bool(d.get("sample")) or str(d.get("id", "")).startswith("sample-") \
+        or bool(re.match(r"sample\b", str(d.get("title", "")).strip(), re.I))
+
+
+def superseded_ids(docs):
+    ids = {d.get("id") for d in docs}
+    return {d["supersedesId"] for d in docs
+            if d.get("supersedesId") and d["supersedesId"] != d.get("id")
+            and d["supersedesId"] in ids}
+
+
+def current_real_docs(docs):
+    sup = superseded_ids(docs)
+    return [d for d in docs if d.get("id") not in sup and not is_sample(d)]
+
+
+def supersedes_error(docs, doc_id, supersedes_id):
+    if not supersedes_id:
+        return None
+    if supersedes_id == doc_id:
+        return "a document cannot supersede itself"
+    by_id = {d.get("id"): d for d in docs}
+    if supersedes_id not in by_id:
+        return "the superseded document is not in the register"
+    seen, cur = {doc_id}, supersedes_id
+    while cur:
+        if cur in seen:
+            return "that would create a version-chain cycle"
+        seen.add(cur)
+        cur = by_id.get(cur, {}).get("supersedesId")
+    return None
+
+
+def system_summaries(docs, today=None):
+    real = current_real_docs(docs)
+    systems = {}
+    for d in real:
+        v = str(d.get("system", "")).strip()
+        if v and norm(v) not in systems:
+            systems[norm(v)] = v
+    out = []
+    for key, name in systems.items():
+        classes = {canonical_risk(d.get("riskClass")) for d in real
+                   if norm(d.get("system")) == key} - {"unknown"}
+        conflict = len(classes) > 1
+        risk = next(iter(classes)) if len(classes) == 1 else "unknown"
+        required = None if conflict else REQUIRED_BY_RISK[risk]
+        if not required:
+            out.append({"system": name, "risk": risk, "conflict": conflict,
+                        "required": None, "have": 0, "total": None,
+                        "pct": None, "missing": []})
+            continue
+        missing = [t for t in required if not any(
+            norm(x.get("system")) == key
+            and canonical_type(x.get("type")) == t
+            and x.get("status") == "approved"
+            and can_approve(x, today) for x in real)]
+        have = len(required) - len(missing)
+        out.append({"system": name, "risk": risk, "conflict": False,
+                    "required": required, "have": have,
+                    "total": len(required),
+                    "pct": round(have / len(required) * 100),
+                    "missing": missing})
+    return out
+
+
 def doc_key(d):
     return "|".join([norm(d.get("title")), norm(canonical_type(d.get("type"))),
-                     norm(d.get("system"))])
+                     norm(d.get("system")), norm(d.get("version"))])
 
 
 class Doc(BaseModel):
@@ -279,17 +394,16 @@ class Doc(BaseModel):
     control: str = ""
     evidence: str = ""
     expiry: str = ""
+    version: str = ""
+    supersedesId: str = ""
+    riskClass: str = "unknown"
+    source: str = ""
+    checkedAt: str = ""
+    notes: str = ""
 
 
-@app.get("/health")
-def health():
-    return {"status": "ok", "service": "docwarden"}
-
-
-@app.post("/documents", status_code=201)
-def create(d: Doc):
-    if not d.title.strip():
-        raise HTTPException(422, "title required")
+def build_doc(d: Doc):
+    """Normalize a payload the same way the app does (gate applied by caller)."""
     raw_expiry = d.expiry.strip()
     expiry = normalize_expiry(raw_expiry)
     if raw_expiry and not expiry:
@@ -297,23 +411,68 @@ def create(d: Doc):
             422, "expiry must be a real, unambiguous date "
                  "(YYYY-MM-DD preferred; 05/06/2027 is ambiguous)")
     framework = canonical_framework(d.framework)
-    doc = {
+    return {
         "title": d.title.strip(), "type": canonical_type(d.type),
         "system": d.system.strip(), "owner": d.owner.strip(),
         "approver": d.approver.strip(),
         "status": "approved" if norm(d.status) in APPROVED_WORDS else "draft",
         "framework": framework,
         "control": canonical_control(framework, d.control),
-        "evidence": d.evidence.strip(), "expiry": expiry,
+        "evidence": strip_unsafe_link(d.evidence), "expiry": expiry,
+        "version": d.version.strip(),
+        "supersedesId": d.supersedesId.strip(),
+        "riskClass": canonical_risk(d.riskClass),
+        "source": strip_unsafe_link(d.source),
+        "checkedAt": d.checkedAt.strip(), "notes": d.notes.strip(),
     }
-    if any(doc_key(x) == doc_key(doc) for x in db.all_docs()):
-        raise HTTPException(409, "already registered: same title, type and "
-                                 "AI system")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "docwarden", "version": VERSION}
+
+
+@app.post("/documents", status_code=201)
+def create(d: Doc):
+    if not d.title.strip():
+        raise HTTPException(422, "title required")
+    doc = build_doc(d)
+    existing = db.all_docs()
+    if doc["supersedesId"]:
+        err = supersedes_error(existing, "", doc["supersedesId"])
+        if err:
+            raise HTTPException(422, err)
+    if any(doc_key(x) == doc_key(doc) for x in existing):
+        raise HTTPException(409, "already registered: same title, type, "
+                                 "AI system and version")
     # Approved-but-incomplete is downgraded to draft, never trusted —
     # the same gate the app applies to CSV/JSON imports.
     if doc["status"] == "approved" and not can_approve(doc):
         doc["status"] = "draft"
     return db.add(doc)
+
+
+@app.put("/documents/{did}")
+def edit(did: str, d: Doc):
+    """Edit-in-place: id and chain position kept; broken approvals downgrade."""
+    cur = db.get(did)
+    if not cur:
+        raise HTTPException(404, "document not found")
+    if not d.title.strip():
+        raise HTTPException(422, "title required")
+    doc = build_doc(d)
+    doc["id"] = did
+    existing = db.all_docs()
+    err = supersedes_error(existing, did, doc["supersedesId"])
+    if err:
+        raise HTTPException(422, err)
+    if any(x.get("id") != did and doc_key(x) == doc_key(doc)
+           for x in existing):
+        raise HTTPException(409, "another document already has that title, "
+                                 "type, system and version")
+    if doc["status"] == "approved" and not can_approve(doc):
+        doc["status"] = "draft"
+    return db.update(doc)
 
 
 @app.get("/documents")
@@ -344,9 +503,28 @@ def framework_notes():
     return FRAMEWORK_NOTES
 
 
+@app.get("/systems")
+def systems():
+    return system_summaries(db.all_docs())
+
+
+@app.get("/timeline")
+def timeline():
+    today = date.today()
+    out = []
+    for m in EU_AI_ACT_TIMELINE:
+        days = (parse_date(m["date"]) - today).days
+        out.append({**m, "days": days,
+                    "state": "past" if days < 0 else
+                    "today" if days == 0 else "upcoming"})
+    return {"note": "Verify against the official source (EUR-Lex "
+                    "consolidated text) — not legal advice.",
+            "milestones": out}
+
+
 @app.get("/gaps")
 def gaps():
-    docs = db.all_docs()
+    docs = current_real_docs(db.all_docs())
     out = []
 
     def add(kind, severity, detail):
@@ -395,26 +573,33 @@ def gaps():
         elif warning:
             add("Evidence link warning", "low", f"{d['title']}: {warning}")
 
-    systems = {}
-    for d in docs:
-        v = str(d.get("system", "")).strip()
-        if v and norm(v) not in systems:
-            systems[norm(v)] = v
-    have = 0
-    for key, name in systems.items():
-        for t in REQUIRED:
-            if any(norm(x.get("system")) == key
-                   and canonical_type(x.get("type")) == t
-                   and x.get("status") == "approved"
-                   and can_approve(x) for x in docs):
-                have += 1
-            else:
+    summaries = system_summaries(db.all_docs())
+    have = total = 0
+    for sm in summaries:
+        if sm["conflict"]:
+            add("Conflicting risk classification", "high",
+                f"{sm['system']}: documents disagree on the risk class — "
+                "requirements are unknown until resolved")
+        elif sm["risk"] == "unacceptable":
+            add("Unacceptable risk — prohibited", "high",
+                f"{sm['system']} is classified unacceptable/prohibited — "
+                "no document set makes a prohibited practice compliant")
+        elif sm["risk"] == "unknown":
+            add("Risk classification unknown", "medium",
+                f"{sm['system']} has no risk classification — its required "
+                "documents are unknown (not zero, not the full high-risk set)")
+        else:
+            have += sm["have"]
+            total += sm["total"]
+            for t in sm["missing"]:
                 add("Missing required document", "high",
-                    f"{name}: no approved, in-date {t}")
-    total = len(systems) * len(REQUIRED)
+                    f"{sm['system']} ({RISK_LABELS[sm['risk']]}): no "
+                    f"approved, in-date {t}")
     order = {"high": 0, "medium": 1, "low": 2}
     out.sort(key=lambda f: order[f["severity"]])
+    # No classified systems = coverage unknown (null), never 0%.
     return {"count": len(out),
             "high": sum(1 for f in out if f["severity"] == "high"),
-            "coverage_pct": round(have / total * 100) if total else 0,
-            "have": have, "total": total, "gaps": out}
+            "coverage_pct": round(have / total * 100) if total else None,
+            "have": have, "total": total, "systems": summaries,
+            "gaps": out}

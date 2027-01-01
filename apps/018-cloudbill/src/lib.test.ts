@@ -1,9 +1,21 @@
 import { describe, it, expect } from 'vitest';
 import {
-  analyze, convert, dedupeRows, guard, makeSample, migrateStorage, monthStart,
-  parseAmount, parseCSV, parseCSVWithReport, parseDate, parseFxV1, parseFxV2,
-  sanitizeRates, toCSV,
+  Row, actionsToCSV, addRow, analyze, buildAzurePriceUrl, convert,
+  createActionFromFinding, dedupeRows, guard, makeBackup, makeSample,
+  mergeImport, migrateStorage, monthlyFromUnit, monthStart, parseAmount,
+  parseAzurePrices, parseBackup, parseCSV, parseCSVWithReport, parseDate,
+  parseFxV1, parseFxV2, rightsizingSaving, safeHttpUrl, sanitizeRates,
+  savingsTotals, toCSV, updateAction, updateRow,
 } from './lib';
+
+const mkRow = (p: Partial<Row>): Row => ({
+  id: Math.random().toString(36).slice(2), date: '2026-01-01', provider: 'AWS',
+  service: 'EC2', resource: 'vm', amount: 100, currency: 'USD', team: 'core',
+  product: 'api', env: 'prod', utilization: 80, tags: '', ...p,
+});
+const daily = (month: string, days: number, amount: number, p: Partial<Row> = {}) =>
+  Array.from({ length: days }, (_, i) =>
+    mkRow({ date: `${month}-${String(i + 1).padStart(2, '0')}`, amount, ref: `d${i}`, ...p }));
 
 describe('cloudbill sample', () => {
   it('is 14 labelled rows over the last 3 relative months', () => {
@@ -234,5 +246,216 @@ describe('cloudbill real bill export variants', () => {
     expect(convert({ ...rows[0], amount: 100, currency: 'USD' }, 'JPY', rates)).toBeCloseTo(16195);
     expect(convert({ ...rows[0], amount: 16195, currency: 'JPY' }, 'INR', rates)).toBeCloseTo(9289);
     expect(convert({ ...rows[0], amount: 100, currency: 'GBP' }, 'EUR', rates)).toBeCloseTo(100 / 0.78278 * 0.93502);
+  });
+});
+
+describe('cloudbill partial-month maths (hand-checked)', () => {
+  it('10 days into Feb vs full Jan: daily run-rate growth, not a crash', () => {
+    // Jan: 31 days x $100 = $3,100. Feb 1-10: 10 days x $120 = $1,200.
+    // Raw totals would read -61%; like-for-like daily rate is +20%.
+    const rows = [...daily('2026-01', 31, 100), ...daily('2026-02', 10, 120)];
+    const a = analyze(rows, 'USD', { USD: 1 });
+    expect(a.coverage).toMatchObject({ coveredDays: 10, daysInMonth: 28, partial: true });
+    expect(a.growth).toBeCloseTo(20);
+    expect(a.comparablePrevious).toBe(1000); // Jan 1-10 actual sum
+    expect(a.projectedMonth).toBe(3360);     // $120/day x 28 days
+    expect(a.confidence).toBe('medium');
+    expect(a.forecast[0]).toEqual({ month: '2026-03', total: 120 * 31 * 1.2 });
+  });
+  it('single partial month: growth unknown (null), flat run-rate forecast', () => {
+    const a = analyze(daily('2026-02', 10, 120), 'USD', { USD: 1 });
+    expect(a.growth).toBeNull();
+    expect(a.confidence).toBe('low');
+    expect(a.forecast[0]).toEqual({ month: '2026-03', total: 120 * 31 });
+  });
+  it('monthly totals dated the 1st cover the whole month', () => {
+    const rows = [mkRow({ date: '2026-01-01', amount: 3100 }), mkRow({ date: '2026-02-01', amount: 2800 })];
+    const a = analyze(rows, 'USD', { USD: 1 });
+    expect(a.coverage.partial).toBe(false);
+    expect(a.growth).toBeCloseTo(0); // 3100/31 = 2800/28 = $100/day
+    expect(a.confidence).toBe('high');
+  });
+});
+
+describe('cloudbill grouped findings', () => {
+  it('240 hourly CUR rows for one idle VM make ONE finding over the period', () => {
+    const rows: Row[] = [];
+    for (let d = 1; d <= 10; d++) for (let h = 0; h < 24; h++) {
+      rows.push(mkRow({
+        date: `2026-02-${String(d).padStart(2, '0')}`, resource: 'idle-vm',
+        amount: 1, utilization: 3, team: '', product: '', env: '', ref: `${d}-${h}`,
+      }));
+    }
+    const a = analyze(rows, 'USD', { USD: 1 });
+    const idle = a.findings.filter(f => f.kind === 'idle');
+    expect(idle).toHaveLength(1);
+    expect(idle[0].lines).toBe(240);
+    expect(idle[0].cost).toBe(240);
+    expect(idle[0].monthlyEquivalent).toBe(672); // 240/10 days x 28
+    expect(idle[0].text).toContain('over 10 days');
+    expect(idle[0].text).not.toContain('240/mo');
+    expect(a.findings.filter(f => f.kind === 'untagged')).toHaveLength(1);
+  });
+  it('unknown utilisation is never claimed idle', () => {
+    const rows = [
+      mkRow({ date: '2026-02-01', resource: 'mystery', utilization: null, ref: 'a' }),
+      mkRow({ date: '2026-02-02', resource: 'mystery', utilization: 3, ref: 'b' }),
+    ];
+    const a = analyze(rows, 'USD', { USD: 1 });
+    expect(a.findings.some(f => f.kind === 'idle')).toBe(false);
+  });
+});
+
+describe('cloudbill MoM anomalies', () => {
+  it('spike, ok and unknown (no prior data) are distinct', () => {
+    const rows = [
+      mkRow({ date: '2026-01-01', resource: 'a', amount: 1000 }),
+      mkRow({ date: '2026-01-01', resource: 'b', amount: 1000 }),
+      mkRow({ date: '2026-01-01', resource: 'tiny', amount: 10 }),
+      mkRow({ date: '2026-02-01', resource: 'a', amount: 2000 }),
+      mkRow({ date: '2026-02-01', resource: 'b', amount: 1000 }),
+      mkRow({ date: '2026-02-01', resource: 'tiny', amount: 30 }),
+      mkRow({ date: '2026-02-01', resource: 'new', amount: 500 }),
+    ];
+    const a = analyze(rows, 'USD', { USD: 1 });
+    expect(a.spikes.map(x => x.resource)).toEqual(['a']);
+    const byRes = Object.fromEntries(a.anomalies.map(x => [x.resource, x]));
+    expect(byRes.b.status).toBe('ok');
+    expect(byRes.tiny.status).toBe('ok'); // % spike but under the $50/mo floor
+    expect(byRes.new.status).toBe('unknown');
+    expect(byRes.new.pct).toBeNull();
+    expect(a.anomalyUnknown).toBe(1);
+  });
+});
+
+describe('cloudbill savings tracker', () => {
+  it('finding -> action -> done with realised; blank realised stays unknown', () => {
+    const a = analyze(makeSample(new Date(2026, 11, 26)), 'USD', { USD: 1, EUR: 0.935 });
+    const f = a.findings.find(x => x.resource === 'old-worker' && x.kind === 'idle')!;
+    let actions = [createActionFromFinding(f, 'platform')];
+    expect(actions[0]).toMatchObject({ owner: 'platform', status: 'open', expectedMonthly: 420, realisedMonthly: null });
+    actions = updateAction(actions, actions[0].id, { status: 'done' });
+    expect(savingsTotals(actions)).toMatchObject({ realisedMonthly: 0, realisedUnknown: 1, doneCount: 1 });
+    actions = updateAction(actions, actions[0].id, { realisedMonthly: 400, expectedMonthly: -5 });
+    expect(savingsTotals(actions).realisedMonthly).toBe(400);
+    expect(actions[0].expectedMonthly).toBe(420); // invalid patch ignored
+    expect(actionsToCSV([{ ...actions[0], title: '=cmd' }])).toContain('"\'=cmd"');
+  });
+});
+
+describe('cloudbill record hygiene', () => {
+  it('manual add clears sample; duplicate add rejected', () => {
+    const sampleRows = makeSample();
+    const res = addRow(sampleRows, mkRow({ resource: 'real-vm' }));
+    expect(res.added).toBe(true);
+    expect(res.clearedSample).toBe(14);
+    expect(res.rows).toHaveLength(1);
+    expect(addRow(res.rows, mkRow({ resource: 'real-vm' })).duplicate).toBe(true);
+    expect(addRow(res.rows, { date: '2026-02-30', amount: 10, currency: 'USD' }).added).toBe(false);
+  });
+  it('edit in place; editing a sample row adopts it and clears the rest', () => {
+    const sampleRows = makeSample();
+    const target = sampleRows[0];
+    const res = updateRow(sampleRows, target.id, { amount: 999 });
+    expect(res.ok).toBe(true);
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0]).toMatchObject({ amount: 999, sample: undefined });
+    const real = [mkRow({ id: '1', resource: 'x' }), mkRow({ id: '2', resource: 'y' })];
+    expect(updateRow(real, '2', { resource: 'x' }).ok).toBe(false); // would duplicate
+    expect(updateRow(real, '1', { team: 'new-team' }).rows.find(r => r.id === '1')?.team).toBe('new-team');
+  });
+  it('re-import dedupes; sample rows never merge into a real bill', () => {
+    const imported = parseCSV('date,provider,service,resource,cost,currency\n2026-12-01,AWS,EC2,vm1,100,USD');
+    const first = mergeImport(makeSample(), imported);
+    expect(first.clearedSample).toBe(14);
+    const second = mergeImport(first.rows, imported);
+    expect(second.added).toBe(0);
+    expect(second.rows).toHaveLength(1);
+    const sampleImport = mergeImport(first.rows, makeSample());
+    expect(sampleImport.droppedSample).toBe(14);
+    expect(sampleImport.rows).toHaveLength(1);
+  });
+  it('CSV export labels sample rows and round-trips the label', () => {
+    const csv = toCSV(makeSample());
+    expect(csv.split('\n')[0]).toContain('sample');
+    const back = parseCSV(csv);
+    expect(back).toHaveLength(14);
+    expect(back.every(r => r.sample)).toBe(true);
+  });
+});
+
+describe('cloudbill backup round-trip + hostile input', () => {
+  it('backup restores rows, actions, home and FX provenance', () => {
+    const rows = [mkRow({ id: 'r1', resource: '=formula-vm' })];
+    const actions = [createActionFromFinding(
+      { key: 'idle|aws|ec2|vm', kind: 'idle', sev: 'HIGH', provider: 'AWS', service: 'EC2', resource: 'vm', lines: 1, cost: 100, monthlyEquivalent: 100, periodDays: 31, partial: false, text: 'Idle vm' }, 'ops')];
+    const text = makeBackup(rows, actions, 'INR', { source: 'Frankfurter v2', date: '2026-12-27' });
+    const back = parseBackup(text)!;
+    expect(back.rows).toHaveLength(1);
+    expect(back.rows[0].resource).toBe('=formula-vm'); // stored verbatim, guarded on CSV export
+    expect(back.actions).toHaveLength(1);
+    expect(back.home).toBe('INR');
+    expect(back.fx).toEqual({ source: 'Frankfurter v2', date: '2026-12-27' });
+    expect(text).not.toMatch(/api[_-]?key|secret|token/i);
+  });
+  it('legacy bare-array backup restores; junk and mixed sample are dropped', () => {
+    expect(parseBackup(JSON.stringify([mkRow({})]))?.rows).toHaveLength(1);
+    expect(parseBackup('not json')).toBeNull();
+    expect(parseBackup('{"app":"other","rows":[]}')).toBeNull();
+    const mixed = parseBackup(JSON.stringify({
+      app: 'cloudbill',
+      rows: [mkRow({ resource: 'real' }), { ...mkRow({ resource: 'fake' }), sample: true },
+        { ...mkRow({ resource: 'bad' }), currency: 'dollars' }],
+      actions: [{ title: 'x', expectedMonthly: -1 }, { title: 'ok', expectedMonthly: 10, realisedMonthly: 'lots' }],
+    }))!;
+    expect(mixed.rows.map(r => r.resource)).toEqual(['real']);
+    expect(mixed.droppedSample).toBe(1);
+    expect(mixed.skipped).toBe(1);
+    expect(mixed.actions).toHaveLength(1);
+    expect(mixed.actions[0].realisedMonthly).toBeNull();
+  });
+  it('only plain http(s) links without credentials are safe', () => {
+    expect(safeHttpUrl('https://prices.azure.com/api/retail/prices')).toContain('https://');
+    expect(safeHttpUrl('javascript:alert(1)')).toBeNull();
+    expect(safeHttpUrl('data:text/html;base64,x')).toBeNull();
+    expect(safeHttpUrl('//evil.example/x')).toBeNull();
+    expect(safeHttpUrl('https://user:pass@evil.example/')).toBeNull();
+  });
+});
+
+describe('cloudbill Azure rightsizing prices', () => {
+  it('builds an encoded, injection-proof query or refuses', () => {
+    const url = buildAzurePriceUrl('Standard_D2s_v3', 'eastus', 'USD')!;
+    expect(url.startsWith('https://prices.azure.com/api/retail/prices?')).toBe(true);
+    const filter = new URL(url).searchParams.get('$filter');
+    expect(filter).toContain("armSkuName eq 'Standard_D2s_v3'");
+    expect(filter).toContain("priceType eq 'Consumption'");
+    expect(buildAzurePriceUrl("x' or 1 eq 1", 'eastus')).toBeNull();
+    expect(buildAzurePriceUrl('Standard_D2s_v3', 'east us')).toBeNull();
+    expect(buildAzurePriceUrl('Standard_D2s_v3', 'eastus', 'US')).toBeNull();
+    expect(buildAzurePriceUrl('', 'eastus')).toBeNull();
+  });
+  it('parses live-shaped payload; unknown units stay unknown', () => {
+    const prices = parseAzurePrices({ Items: [
+      { armSkuName: 'Standard_D2s_v3', armRegionName: 'eastus', meterName: 'D2s v3', productName: 'Virtual Machines Dsv3 Series', serviceName: 'Virtual Machines', retailPrice: 0.096, unitOfMeasure: '1 Hour', currencyCode: 'USD', type: 'Consumption', effectiveStartDate: '2026-01-01T00:00:00Z' },
+      { armSkuName: 'Standard_D2s_v3', armRegionName: 'eastus', meterName: 'D2s v3 Reserved', retailPrice: 500, unitOfMeasure: '1 Year', currencyCode: 'USD', type: 'Reservation' },
+      { armSkuName: 'Standard_D2s_v3', armRegionName: 'eastus', meterName: 'Disk', retailPrice: 0.05, unitOfMeasure: '1 GB/Month', currencyCode: 'USD', type: 'Consumption' },
+      { armSkuName: 'Standard_D2s_v3', armRegionName: 'eastus', meterName: 'EUR meter', retailPrice: 0.09, unitOfMeasure: '1 Hour', currencyCode: 'EUR', type: 'Consumption' },
+      { armSkuName: 'Standard_D2s_v3', armRegionName: 'eastus', meterName: 'Free?', retailPrice: 0, unitOfMeasure: '1 Hour', currencyCode: 'USD', type: 'Consumption' },
+    ] }, '2027-01-01T00:00:00.000Z', 'USD');
+    expect(prices).toHaveLength(2);
+    expect(prices[0].monthlyEstimate).toBeCloseTo(0.096 * 730);
+    expect(prices[0].source).toContain('Azure Retail Prices');
+    expect(prices[0].checkedAt).toBe('2027-01-01T00:00:00.000Z');
+    expect(prices[1].monthlyEstimate).toBeNull();
+    expect(parseAzurePrices({ Items: 'junk' }, 'x')).toEqual([]);
+    expect(monthlyFromUnit(10, '10 Hours')).toBe(730);
+    expect(monthlyFromUnit(10, '1 Month')).toBe(10);
+  });
+  it('saving is unknown unless both sides are real', () => {
+    expect(rightsizingSaving(420, 70)).toBe(350);
+    expect(rightsizingSaving(null, 70)).toBeNull();
+    expect(rightsizingSaving(420, null)).toBeNull();
+    expect(rightsizingSaving(420, NaN)).toBeNull();
   });
 });
