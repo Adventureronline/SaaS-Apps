@@ -7,7 +7,7 @@ real input, tests, and a GitHub Release with installers.
 
 ## ⬇ Download the apps
 
-> **Versions (advance pass 2027-01-01):** Apps 001–019 v0.3.0 · 020–031 v0.2.0.
+> **Versions (advance pass 2027-01-01):** Apps 001–019 v0.3.0 · 020–031 v0.2.0 · 032–034 v0.1.0 — Tier A complete (34/34).
 > Every app: must-have features, realistic/live data instead of sample data
 > (first real import clears samples), unknown never reads as pass/fail.
 
@@ -49,6 +49,10 @@ Installers are **not** inside the code folders — they are on each app's
 | **031 ScopeWhatIf** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/scopewhatif-v0.2.0/ScopeWhatIf-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/scopewhatif-v0.2.0/ScopeWhatIf_0.2.0_x64-setup.exe) |
 
 All releases: https://github.com/Adventureronline/SaaS-Apps/releases
+| **032 RunbookRehearsal** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/runbookrehearsal-v0.1.0/RunbookRehearsal-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/runbookrehearsal-v0.1.0/RunbookRehearsal_0.1.0_x64-setup.exe) |
+| **033 HandoffDesk** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/handoffdesk-v0.1.0/HandoffDesk-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/handoffdesk-v0.1.0/HandoffDesk_0.1.0_x64-setup.exe) |
+| **034 CostWatcher** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/costwatcher-v0.1.0/CostWatcher-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/costwatcher-v0.1.0/CostWatcher_0.1.0_x64-setup.exe) |
+
 Installers are unsigned (free-only), so Windows SmartScreen / Android
 "unknown apps" warnings are expected — *More info → Run anyway* /
 *Install anyway*.
@@ -89,6 +93,9 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 029 | — | [ProbeDeck](apps/029-probedeck/) — AI Agent Testing Deck (zero-call core, BYOK live run) | A | Released v0.2.0, awaiting check |
 | 030 | — | [OutputAutopsy](apps/030-outputautopsy/) — AI Output Incident (zero-call core, BYOK draft) | A | Released v0.2.0, awaiting check |
 | 031 | — | [ScopeWhatIf](apps/031-scopewhatif/) — Agent Permission Simulator (simulates, never executes) | A | Released v0.2.0, awaiting check |
+| 032 | — | [RunbookRehearsal](apps/032-runbookrehearsal/) — DR Runbook Tester | A | Released v0.1.0, awaiting check |
+| 033 | — | [HandoffDesk](apps/033-handoffdesk/) — On-Call Handoff | A | Released v0.1.0, awaiting check |
+| 034 | — | [CostWatcher](apps/034-costwatcher/) — API/Cloud Cost Watcher | A | Released v0.1.0, awaiting check |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
