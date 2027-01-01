@@ -1,9 +1,9 @@
 import {useEffect,useMemo,useState} from 'react'
-import {PRICES,sample,summarize,parseImport,switchSaving,estimate,money,toCSV,safeUrl,type Price,type Usage} from './lib'
+import {PRICES,sample,summarize,parseImport,switchSaving,estimate,money,toCSV,safeUrl,migratePrices,type Price,type Usage} from './lib'
 const load=<T,>(k:string,f:()=>T):T=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):f()}catch{return f()}}
 export default function App(){
  const [rows,setRows]=useState<Usage[]>(()=>load('modelmeter.rows',sample))
- const [prices,setPrices]=useState<Price[]>(()=>load('modelmeter.prices',()=>PRICES))
+ const [prices,setPrices]=useState<Price[]>(()=>migratePrices(load('modelmeter.prices',()=>PRICES)))
  const [budget,setBudget]=useState<number>(()=>load('modelmeter.budget',()=>100))
  const [tab,setTab]=useState('Meter');const [paste,setPaste]=useState('');const [msg,setMsg]=useState('')
  const [from,setFrom]=useState('claude-sonnet-5.6');const [to,setTo]=useState('claude-haiku-5.5')
@@ -57,7 +57,7 @@ export default function App(){
    <div className="table">{prices.map((p,i)=><div className="prow" key={p.model}><div><b>{p.model}</b><small>{p.provider} · as of {p.asOf}{(Date.now()-Date.parse(p.asOf))/864e5>60?' · ⚠ stale':''} · <a href={safeUrl(p.source)} target="_blank" rel="noreferrer">source</a>{p.note?` · ${p.note}`:''}</small></div>
    {(['input','cached','output'] as const).map(k=><label key={k}>{k}<input type="number" step="0.001" min="0" value={p[k]??''} onChange={e=>setPrices(prices.map((x,j)=>j===i?{...x,[k]:Number(e.target.value),asOf:new Date().toISOString().slice(0,10)}:x))}/></label>)}</div>)}</div>
    <AddPrice onAdd={p=>setPrices([...prices,p])}/><button onClick={()=>setPrices(PRICES)}>Restore shipped prices</button></section>}
-  <footer>ModelMeter v0.1.0 · local-first, no login, zero LLM calls · Backend: Python FastAPI + PostgreSQL in server/</footer>
+  <footer>ModelMeter v0.1.1 · local-first, no login, zero LLM calls · Backend: Python FastAPI + PostgreSQL in server/</footer>
  </main>
 }
 function AddPrice({onAdd}:{onAdd:(p:Price)=>void}){const [m,setM]=useState('');const [i,setI]=useState(0);const [o,setO]=useState(0);return <div className="row"><input placeholder="new-model-id" value={m} onChange={e=>setM(e.target.value)}/><input type="number" placeholder="input $" value={i||''} onChange={e=>setI(Number(e.target.value))}/><input type="number" placeholder="output $" value={o||''} onChange={e=>setO(Number(e.target.value))}/><button disabled={!m.trim()} onClick={()=>{onAdd({model:m.trim(),provider:'Custom',input:i,output:o,asOf:new Date().toISOString().slice(0,10),source:'#'});setM('')}}>Add price</button></div>}

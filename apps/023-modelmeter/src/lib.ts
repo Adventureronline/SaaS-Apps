@@ -1,16 +1,18 @@
-export type Price={model:string;provider:string;input:number;output:number;cached?:number;asOf:string;source:string;note?:string}
+export type Price={model:string;provider:string;input:number;output:number;cached?:number;asOf:string;source:string;note?:string;prior?:{until:string;input:number;output:number;cached?:number}}
 export type Usage={id:string;date:string;model:string;feature:string;inputTokens:number;outputTokens:number;cachedTokens:number;calls:number;sample?:boolean}
 export const PRICES:Price[]=[
  {model:'gpt-5.4-mini',provider:'OpenAI',input:.75,output:4.5,cached:.075,asOf:'2026-12-05',source:'https://goingstellar.ro/research/llm-api-prices-per-million-tokens-december-2026-openai-anthropic-gemini-mistral-xai-deepseek/'},
  {model:'claude-sonnet-5.6',provider:'Anthropic',input:2,output:10,cached:.1,asOf:'2026-12-28',source:'https://aicostdesk.com/cost/anthropic-api-cost'},
  {model:'claude-haiku-5.5',provider:'Anthropic',input:.1,output:.5,cached:.01,asOf:'2026-12-28',source:'https://aicostdesk.com/cost/anthropic-api-cost',note:'≤100K prompt; >100K is $0.50/$2.50 — edit if that is your traffic'},
- {model:'gemini-3.8-flash',provider:'Google',input:.75,output:3.75,cached:.075,asOf:'2026-12-31',source:'https://broadrouter.com/tools/gemini-api-cost-calculator/',note:'Promo through 2026-12-31; $1.50/$7.50 from 2027-01-01 — update price then'},
+ {model:'gemini-3.8-flash',provider:'Google',input:1.5,output:7.5,cached:.15,asOf:'2027-01-01',source:'https://broadrouter.com/tools/gemini-api-cost-calculator/',note:'Date-aware: usage through 2026-12-31 prices at promo $0.75/$3.75 (cached $0.075); from 2027-01-01 $1.50/$7.50 (cached $0.15)',prior:{until:'2026-12-31',input:.75,output:3.75,cached:.075}},
  {model:'gemini-3.5-flash-lite',provider:'Google',input:.3,output:2.5,cached:.03,asOf:'2026-12-31',source:'https://broadrouter.com/tools/gemini-api-cost-calculator/'},
  {model:'gemini-2.5-flash-lite',provider:'Google',input:.1,output:.4,cached:.01,asOf:'2026-12-31',source:'https://broadrouter.com/tools/gemini-api-cost-calculator/'},
 ]
 export const norm=(s:string)=>s.trim().toLowerCase().replace(/[\s_]+/g,'-')
 export const findPrice=(m:string,prices:Price[])=>prices.find(p=>norm(p.model)===norm(m))
-export function cost(u:Usage,prices:Price[]){const p=findPrice(u.model,prices);if(!p)return null;const cached=Math.min(Math.max(u.cachedTokens||0,0),Math.max(u.inputTokens,0));const fresh=Math.max(u.inputTokens,0)-cached;return (fresh*p.input+cached*(p.cached??p.input)+Math.max(u.outputTokens,0)*p.output)/1e6}
+export function cost(u:Usage,prices:Price[]){const p=findPrice(u.model,prices);if(!p)return null;const r=p.prior&&u.date&&u.date<=p.prior.until?p.prior:p;const cached=Math.min(Math.max(u.cachedTokens||0,0),Math.max(u.inputTokens,0));const fresh=Math.max(u.inputTokens,0)-cached;return (fresh*r.input+cached*(r.cached??r.input)+Math.max(u.outputTokens,0)*r.output)/1e6}
+// v0.1.0 stored the shipped promo-only Gemini price in localStorage; upgrade that exact untouched entry to the date-aware shipped price. A user-edited rate is left alone.
+export function migratePrices(prices:Price[]):Price[]{return prices.map(p=>norm(p.model)==='gemini-3.8-flash'&&!p.prior&&p.input===.75&&p.output===3.75&&p.cached===.075&&p.asOf==='2026-12-31'?PRICES.find(x=>x.model==='gemini-3.8-flash')!:p)}
 export function summarize(rows:Usage[],prices:Price[]){
  const priced=rows.map(r=>({...r,cost:cost(r,prices)}));const known=priced.filter(r=>r.cost!=null);const unknown=priced.filter(r=>r.cost==null)
  const group=(k:'model'|'feature'|'date')=>{const m=new Map<string,{key:string;cost:number;calls:number;tokens:number}>();for(const r of known){const e=m.get(r[k])||{key:r[k],cost:0,calls:0,tokens:0};e.cost+=r.cost!;e.calls+=r.calls;e.tokens+=r.inputTokens+r.outputTokens;m.set(r[k],e)}return [...m.values()].sort((a,b)=>b.cost-a.cost)}

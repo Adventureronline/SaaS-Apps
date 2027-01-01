@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest'
-import {PRICES,cost,summarize,parseImport,switchSaving,estimate,toCSV,safeUrl} from './lib'
+import {PRICES,cost,summarize,parseImport,switchSaving,estimate,toCSV,safeUrl,migratePrices} from './lib'
 const r=(model:string,i:number,o:number,c=0)=>({id:model,date:'2026-12-31',model,feature:'chat',inputTokens:i,outputTokens:o,cachedTokens:c,calls:10})
 describe('ModelMeter core',()=>{
  it('hand-checked cost with cache: sonnet 1M fresh? (2M in,1M cached,1M out)=2+0.1+10',()=>{expect(cost(r('claude-sonnet-5.6',2e6,1e6,1e6),PRICES)).toBeCloseTo(12.1,6)})
@@ -9,5 +9,8 @@ describe('ModelMeter core',()=>{
  it('switch saving direction: sonnet->haiku saves, reverse costs more',()=>{const rows=[r('claude-sonnet-5.6',1e6,1e6)];expect(switchSaving(rows,PRICES,'claude-sonnet-5.6','claude-haiku-5.5')!.saving).toBeCloseTo(11.4,6);expect(switchSaving([r('claude-haiku-5.5',1e6,1e6)],PRICES,'claude-haiku-5.5','claude-sonnet-5.6')!.saving).toBeLessThan(0)})
  it('estimator: 1000 calls 2k/500 flash-lite = 0.6+1.25',()=>{expect(estimate(1000,2000,500,'gemini-3.5-flash-lite',PRICES)!.cost).toBeCloseTo(1.85,6);expect(estimate(-1,1,1,'gemini-3.5-flash-lite',PRICES)).toBeNull()})
  it('unsafe source links blocked',()=>{expect(safeUrl('javascript:alert(1)')).toBe('#');expect(safeUrl('https://example.com')).toContain('https')})
+ it('date-aware Gemini price: 2026-12-31 promo $4.50, 2027-01-01 $9.00, exactly 2x',()=>{const dec={...r('gemini-3.8-flash',1e6,1e6),date:'2026-12-31'};const jan={...dec,date:'2027-01-01'};expect(cost(dec,PRICES)).toBeCloseTo(4.5,6);expect(cost(jan,PRICES)).toBeCloseTo(9,6);expect(cost(jan,PRICES)!/cost(dec,PRICES)!).toBeCloseTo(2,6)})
+ it('date-aware cached rate + estimator uses current rate',()=>{const dec={...r('gemini-3.8-flash',1e6,0,1e6),date:'2026-12-31'};expect(cost(dec,PRICES)).toBeCloseTo(.075,6);expect(cost({...dec,date:'2027-01-01'},PRICES)).toBeCloseTo(.15,6);expect(estimate(1000,1000,1000,'gemini-3.8-flash',PRICES)!.cost).toBeCloseTo(9,6)})
+ it('v0.1.0 stored promo price migrates, user-edited price untouched',()=>{const old=PRICES.map(p=>p.model==='gemini-3.8-flash'?{model:p.model,provider:'Google',input:.75,output:3.75,cached:.075,asOf:'2026-12-31',source:p.source}:p);const m=migratePrices(old).find(p=>p.model==='gemini-3.8-flash')!;expect(m.input).toBe(1.5);expect(m.prior?.until).toBe('2026-12-31');const edited=old.map(p=>p.model==='gemini-3.8-flash'?{...p,input:.8}:p);expect(migratePrices(edited).find(p=>p.model==='gemini-3.8-flash')!.input).toBe(.8)})
  it('cached clamped to input, negative tokens not negative cost',()=>{expect(cost(r('gemini-2.5-flash-lite',100,0,99999),PRICES)).toBeGreaterThanOrEqual(0)})
 })

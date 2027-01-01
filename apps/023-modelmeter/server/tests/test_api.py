@@ -15,3 +15,14 @@ def test_unknown_model_404_not_guessed():
     assert calc("no-such-model",10**6,10**6,0,price_map()) is None
 def test_negative_rejected():
     assert c.post("/estimate",json={"calls":-1,"input_per_call":1,"output_per_call":1,"model":"gemini-3.5-flash-lite"}).status_code==422
+
+def test_date_aware_gemini_price():
+    pm=price_map()
+    dec=calc("gemini-3.8-flash",10**6,10**6,0,pm,"2026-12-31")
+    jan=calc("gemini-3.8-flash",10**6,10**6,0,pm,"2027-01-01")
+    assert abs(dec-4.5)<1e-9 and abs(jan-9.0)<1e-9 and abs(jan/dec-2)<1e-9
+    assert abs(calc("gemini-3.8-flash",10**6,0,10**6,pm,"2026-12-31")-.075)<1e-9
+    assert abs(calc("gemini-3.8-flash",10**6,0,10**6,pm,"2027-01-01")-.15)<1e-9
+    # estimate (no date) uses the current rate
+    r=c.post("/estimate",json={"calls":1000,"input_per_call":1000,"output_per_call":1000,"model":"gemini-3.8-flash"})
+    assert r.status_code==200 and abs(r.json()["cost_usd"]-9.0)<1e-9
