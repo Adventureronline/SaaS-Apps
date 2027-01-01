@@ -44,6 +44,8 @@ def env(tmp_path):
         sent.append(request)
         if "fail500" in str(request.url):
             return httpx.Response(500, text="boom")
+        if "redirect302" in str(request.url):
+            return httpx.Response(302, headers={"Location": "https://example.com/elsewhere"})
         return httpx.Response(200, json={"received": True})
 
     client = TestClient(create_app(
@@ -70,7 +72,7 @@ def test_classify_kinds():
     assert classify(422)["kind"] == "permanent"
     assert classify(200)["kind"] == "permanent"
     assert classify(None, "timeout after 10s")["kind"] == "unknown"
-    assert classify(None, "dns failure")["kind"] == "retryable"
+    assert classify(None, "dns failure")["kind"] == "unknown"  # may have landed
     assert classify(None, "")["kind"] == "unknown"
 
 
@@ -246,7 +248,7 @@ def test_classify_408_425_3xx_and_dedupe_ids():
     assert classify(425)["kind"] == "retryable"
     assert classify(302)["kind"] == "permanent"
     assert "redirect" in classify(302)["why"]
-    assert classify(None, "socket hang up")["kind"] == "retryable"
+    assert classify(None, "socket hang up")["kind"] == "unknown"
     # GitHub/Shopify delivery headers and numeric payload ids count as dedupe ids
     assert duplicate_risk("inbox", None, "timeout",
                           {"X-GitHub-Delivery": "d-1"}, "{}")["level"] == "elevated"
@@ -339,3 +341,82 @@ def test_replay_ignores_proxy_env(env, monkeypatch):
     r = client.post(f"/deliveries/{delivery_id}/replay", json={})
     assert r.status_code == 200 and r.json()["delivery"]["state"] == "delivered"
     assert len(sent) == 1
+
+
+# --- advance 0.3.0 -------------------------------------------------------------
+
+def test_network_error_unknown_never_low_risk():
+    for err in ("network error", "connection reset", "socket hang up", "fetch failed"):
+        assert classify(None, err)["kind"] == "unknown"
+        assert duplicate_risk("inbox", None, err, {}, "{}")["level"] == "high"
+        assert duplicate_risk("inbox", None, err, {}, '{"id":"evt_1"}')["level"] == "elevated"
+
+
+def test_3xx_replays_count_toward_dead_letter(env):
+    client, _, _ = env
+    delivery_id = intake(client, target_url="https://example.com/redirect302").json()["delivery"]["id"]
+    for i in range(4):
+        d = client.post(f"/deliveries/{delivery_id}/replay", json={}).json()["delivery"]
+        assert d["state"] == "ready", f"302 replay {i + 1} should not shelf yet"
+        assert d["last_status"] == 302
+    d = client.post(f"/deliveries/{delivery_id}/replay", json={}).json()["delivery"]
+    assert d["state"] == "dead-letter"  # 5th 302 shelves it — redirect never landed
+
+
+def test_verify_shopify_slack_twilio_tamper_fails(env):
+    import base64 as b64
+    client, db_file, _ = env
+
+    # Shopify: base64 HMAC-SHA256 of raw body
+    body = '{"id":6123456789012,"total_price":"2499.00"}'
+    did = intake(client, source="Shopify", event_type="orders/create", payload=body).json()["delivery"]["id"]
+    good = "0ZzZ1imeFud+HJ4u56LMvGoIo/DBnOTOuaBlFB9HO9c="
+    r = client.post(f"/deliveries/{did}/verify", json={
+        "provider": "shopify", "secret": "shpss_test_secret", "signature_header": good})
+    assert r.json()["ok"] is True
+    for secret, sig in (("wrong_secret", good), ("shpss_test_secret", b64.b64encode(b"x" * 32).decode())):
+        r = client.post(f"/deliveries/{did}/verify", json={
+            "provider": "shopify", "secret": secret, "signature_header": sig})
+        assert r.json()["ok"] is False
+    assert "shpss_test_secret" not in r.text
+    assert b"shpss_test_secret" not in open(db_file, "rb").read()
+
+    # Slack: v0 HMAC + timestamp window
+    sbody = "token=abc&team_id=T1&text=hello"
+    did = intake(client, source="Slack", event_type="slash", payload=sbody,
+                 target_url="https://example.com/slack").json()["delivery"]["id"]
+    t = int(time.time())
+    sig = "v0=" + _hmac("slack_signing_secret", f"v0:{t}:{sbody}")
+    r = client.post(f"/deliveries/{did}/verify", json={
+        "provider": "slack", "secret": "slack_signing_secret",
+        "signature_header": sig, "timestamp": str(t)})
+    assert r.json()["ok"] is True
+    stale = t - 3600
+    r = client.post(f"/deliveries/{did}/verify", json={
+        "provider": "slack", "secret": "slack_signing_secret",
+        "signature_header": "v0=" + _hmac("slack_signing_secret", f"v0:{stale}:{sbody}"),
+        "timestamp": str(stale)})
+    assert r.json()["ok"] is False and "window" in r.json()["why"]
+    r = client.post(f"/deliveries/{did}/verify", json={
+        "provider": "slack", "secret": "wrong", "signature_header": sig, "timestamp": str(t)})
+    assert r.json()["ok"] is False
+    assert b"slack_signing_secret" not in open(db_file, "rb").read()
+
+    # Twilio: HMAC-SHA1 over URL + sorted params (payload is the form body)
+    form = "MessageSid=SM123&MessageStatus=delivered&To=%2B919876543210&From=%2B14155552671"
+    did = intake(client, source="Twilio", event_type="message.status", payload=form,
+                 target_url="https://example.com/twilio/hook").json()["delivery"]["id"]
+    r = client.post(f"/deliveries/{did}/verify", json={
+        "provider": "twilio", "secret": "twilio_auth_token_test",
+        "signature_header": "HiBIgBNySNS3AZWpX0S34yr8lF8="})
+    assert r.json()["ok"] is True
+    r = client.post(f"/deliveries/{did}/verify", json={
+        "provider": "twilio", "secret": "wrong_token",
+        "signature_header": "HiBIgBNySNS3AZWpX0S34yr8lF8="})
+    assert r.json()["ok"] is False
+    r = client.post(f"/deliveries/{did}/verify", json={
+        "provider": "twilio", "secret": "twilio_auth_token_test",
+        "signature_header": "HiBIgBNySNS3AZWpX0S34yr8lF8=",
+        "url": "https://example.com/other"})
+    assert r.json()["ok"] is False  # signed for a different URL
+    assert b"twilio_auth_token_test" not in open(db_file, "rb").read()

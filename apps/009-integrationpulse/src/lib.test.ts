@@ -46,7 +46,46 @@ describe('samples relative + coherent',()=>{it('12h at 5-min interval ending jus
  expect(s.incidents[0].closedAt!).toBeGreaterThan(downs[downs.length-1].at);
  expect(L.displayState(discord)).toBe('UP');
  expect(L.displayState(s.history[s.items[3].id])).toBe('DEGRADED'); // OpenAI slow now
+ // v0.3.0: sample history is excluded from uptime/MTTR entirely
  const w=L.weightedUptime(discord,now-864e5,now,5*60000);
- expect(w.coverage).toBeGreaterThanOrEqual(49);expect(w.coverage).toBeLessThanOrEqual(51);
- expect(w.pct!).toBeLessThan(100);expect(w.pct!).toBeGreaterThan(85);
- expect(L.mttr(s.incidents)).toBeGreaterThan(30)})});
+ expect(w.pct).toBeNull();expect(w.coverage).toBe(0);
+ expect(L.mttr(s.incidents)).toBeNull()})});
+
+describe('advance v0.3.0',()=>{
+ it('sample excluded from uptime even mixed with real checks',()=>{
+  const s=L.samples(100000000);const h=s.history[s.items[0].id];
+  const real:L.Check={at:100000000,state:'down',latencyMs:null,status:503,error:'x',mode:'full'};
+  expect(L.uptime([...h,real],0)).toBe(0); // only the real down counts
+  expect(L.uptime(h,0)).toBeNull()});
+ it('purgeSamples keeps checked monitor converted, drops other sample',()=>{
+  const s=L.samples();const out=L.purgeSamples(s,s.items[1].id);
+  expect(out.items).toHaveLength(1);expect(out.items[0].sample).toBe(false);
+  expect(Object.values(out.history).flat()).toHaveLength(0);expect(out.incidents).toHaveLength(0);
+  expect(L.hasSample(out)).toBe(false)});
+ it('webhook url validation hostile',()=>{
+  expect(L.validateWebhookUrl('javascript:alert(1)')).not.toBe('');
+  expect(L.validateWebhookUrl('data:text/plain,x')).not.toBe('');
+  expect(L.validateWebhookUrl('https://user:pass@hooks.example.com/x')).toContain('credentials');
+  expect(L.validateWebhookUrl('http://169.254.169.254/hook')).toContain('blocked');
+  expect(L.validateWebhookUrl('http://192.168.1.5/hook')).not.toBe('');
+  expect(L.validateWebhookUrl('https://hooks.example.com/services/abc')).toBe('')});
+ it('webhook payload carries no secrets',()=>{
+  const it0={...L.PRESETS[0],id:'x',url:'https://x.com/health?token=supersecret'};
+  const payload=JSON.stringify(L.buildAlertPayload(it0,'DOWN',{at:0,state:'down',latencyMs:1,status:503,error:'fail ?token=supersecret',mode:'full'}));
+  expect(payload).not.toContain('supersecret');expect(payload).toContain('REDACTED')});
+ it('backup round-trip + dedupe + junk rejected',()=>{
+  const s=L.samples();const back=L.parseBackup(JSON.stringify(L.makeBackup(s)));
+  expect(back!.items).toHaveLength(4);expect(L.makeBackup(s).sample).toBe(true);
+  const dup=L.parseBackup(JSON.stringify({items:[s.items[0],s.items[0]],history:{},incidents:[]}));
+  expect(dup!.items).toHaveLength(1);
+  expect(L.parseBackup('not json')).toBeNull();expect(L.parseBackup('{"x":1}')).toBeNull()});
+ it('csv dedupe + sample labelled in export',()=>{
+  const s=L.samples();const csv=L.toCsv(s.items);expect(csv).toContain('SAMPLE');
+  const twice=L.parseCsv(csv+'\n'+csv.split('\n')[1]);expect(twice).toHaveLength(4)});
+ it('edit-in-place preserves id, clears sample flag',()=>{
+  const s=L.samples();const out=L.editIntegration(s.items,s.items[0].id,{name:'Renamed'});
+  expect(out[0].id).toBe(s.items[0].id);expect(out[0].name).toBe('Renamed');expect(out[0].sample).toBe(false)});
+ it('statuspage directory presets are https status APIs',()=>{
+  const sp=L.PRESETS.filter(p=>p.url.includes('/api/v2/status.json'));
+  expect(sp.length).toBeGreaterThanOrEqual(10);expect(sp.every(p=>p.url.startsWith('https://'))).toBe(true)});
+});

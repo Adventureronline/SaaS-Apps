@@ -4,8 +4,8 @@ import* as L from'./lib';
 type Tab='board'|'presets'|'incidents'|'vault';
 type Filter='all'|'attention'|'up';
 const KEY='integrationpulse-v1';
-interface Store{items:L.Integration[];history:Record<string,L.Check[]>;incidents:L.Incident[];auto:boolean}
-const blank:Store={items:[],history:{},incidents:[],auto:false};
+interface Store{items:L.Integration[];history:Record<string,L.Check[]>;incidents:L.Incident[];auto:boolean;webhookUrl?:string}
+const blank:Store={items:[],history:{},incidents:[],auto:false,webhookUrl:''};
 // Restored/imported data is untrusted: keep only well-shaped rows, and drop
 // any monitor the SSRF guard would reject (a backup file must not smuggle in
 // a metadata/LAN target the form would have refused).
@@ -20,12 +20,16 @@ function sanitize(raw:unknown):Store{
   if(Array.isArray(h))history[id]=h.filter(c=>c&&typeof c.at==='number').slice(-200);
  }
  const incidents=(Array.isArray(r.incidents)?r.incidents:[]).filter(i=>i&&ids.has(i.integrationId));
- return{items,history,incidents,auto:!!r.auto};
+ return{items,history,incidents,auto:!!r.auto,webhookUrl:typeof r.webhookUrl==='string'&&L.validateWebhookUrl(r.webhookUrl)===''?r.webhookUrl:''};
 }
 function load():Store{try{return sanitize(JSON.parse(localStorage.getItem(KEY)||'{}'))}catch{return blank}}
 const fmt=(t?:number|null)=>t?new Date(t).toLocaleString():'—';
 const dur=(a:number,b:number)=>{const m=Math.round((b-a)/60000);return m<60?`${m} min`:`${Math.floor(m/60)}h ${m%60}m`};
 async function notify(title:string,body:string){try{const p=await LocalNotifications.requestPermissions();if(p.display==='granted')await LocalNotifications.schedule({notifications:[{id:Date.now()%100000,title,body}]});return}catch{} if('Notification'in window&&Notification.permission==='granted')new Notification(title,{body})}
+async function sendWebhook(url:string,it:L.Integration,state:string,check:L.Check){
+ if(!url||L.validateWebhookUrl(url))return;
+ try{await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(L.buildAlertPayload(it,state,check))})}catch{}
+}
 // Read at most 64 KB for the keyword check — never buffer a whole body.
 async function readCapped(r:Response,cap=65536):Promise<string>{
  if(!r.body)return(await r.text()).slice(0,cap);
@@ -36,13 +40,14 @@ async function readCapped(r:Response,cap=65536):Promise<string>{
 }
 export default function App(){
  const[store,setStore]=useState<Store>(load);const[tab,setTab]=useState<Tab>('board');const[busy,setBusy]=useState<Set<string>>(new Set());const[msg,setMsg]=useState('');const[filter,setFilter]=useState<Filter>('all');
- const[form,setForm]=useState({name:'',provider:'',url:'https://',owner:'',keyword:'',method:'GET',expected:200,intervalMin:5,slowMs:2000,criticality:'high',allowLocal:false});
+ const[editId,setEditId]=useState<string|null>(null);const[form,setForm]=useState({name:'',provider:'',url:'https://',owner:'',keyword:'',method:'GET',expected:200,intervalMin:5,slowMs:2000,criticality:'high',allowLocal:false});
  const running=useRef<Set<string>>(new Set());const checkingAll=useRef(false);const storeRef=useRef(store);
  useEffect(()=>{storeRef.current=store;localStorage.setItem(KEY,JSON.stringify(store))},[store]);
  useEffect(()=>{if(new URLSearchParams(location.search).has('samples')&&!storeRef.current.items.length){const s=L.samples();setStore({items:s.items,history:s.history,incidents:s.incidents,auto:false})}},[]);
  const latest=(id:string)=>store.history[id]?.[store.history[id].length-1];
  const counts=useMemo(()=>{const d=store.items.map(i=>L.displayState(store.history[i.id]||[]));return{up:d.filter(x=>x==='UP').length,down:d.filter(x=>x==='DOWN').length,suspect:d.filter(x=>['SUSPECT','RECOVERING','DEGRADED'].includes(x)).length,unknown:d.filter(x=>x==='UNKNOWN').length}},[store]);
  async function checkOne(it:L.Integration){
+  if(L.hasSample(storeRef.current)){const purged=L.purgeSamples(storeRef.current,it.id);storeRef.current=purged;setStore(purged);it=purged.items.find(i=>i.id===it.id)||it}
   if(running.current.has(it.id))return; running.current.add(it.id); setBusy(new Set(running.current));
   const guard=L.validateUrl(it.url,it.allowLocal);
   const t0=performance.now();let check:L.Check;
@@ -71,8 +76,8 @@ export default function App(){
   }finally{clearTimeout(timer);running.current.delete(it.id);setBusy(new Set(running.current))}
   setStore(s=>{const hist=[...(s.history[it.id]||[]),check].slice(-200);const before=L.displayState(s.history[it.id]||[]);const after=L.displayState(hist);
    let incidents=s.incidents;
-   if(after==='DOWN'&&before!=='DOWN'){incidents=L.applyCheck(undefined,{...check,state:'down'},incidents,it.id,L.streakStart(hist)??check.at);notify('Integration DOWN',`${it.name}: ${check.error}`)}
-   if(after==='UP'&&['DOWN','RECOVERING'].includes(before)){incidents=L.applyCheck('down',{...check,state:'up'},incidents,it.id);notify('Integration recovered',it.name)}
+   if(after==='DOWN'&&before!=='DOWN'){incidents=L.applyCheck(undefined,{...check,state:'down'},incidents,it.id,L.streakStart(hist)??check.at);notify('Integration DOWN',`${it.name}: ${check.error}`);sendWebhook(s.webhookUrl||'',it,'DOWN',check)}
+   if(after==='UP'&&['DOWN','RECOVERING'].includes(before)){incidents=L.applyCheck('down',{...check,state:'up'},incidents,it.id);notify('Integration recovered',it.name);sendWebhook(s.webhookUrl||'',it,'UP',check)}
    return{...s,history:{...s.history,[it.id]:hist},incidents}});
  }
  async function checkAll(dueOnly=false){
@@ -89,14 +94,21 @@ export default function App(){
  }
  // Auto-check respects each monitor's own interval (ticking every 30s and
  // checking only what's due) instead of hammering every endpoint each minute.
- useEffect(()=>{if(!store.auto)return;checkAll(true);const t=setInterval(()=>checkAll(true),30000);return()=>clearInterval(t)},[store.auto]);
- function addPreset(p:Omit<L.Integration,'id'>){if(store.items.length>=20)return setMsg('Max 20 monitors v1.');if(store.items.some(i=>i.url===p.url))return setMsg('Already added.');setStore(s=>({...s,items:[...s.items,{...p,id:Math.random().toString(36).slice(2)}]}));setMsg(p.name+' added — press Check now.')}
+ useEffect(()=>{if(!store.auto)return;checkAll(true);const t=setInterval(()=>checkAll(true),30000);
+  const vis=()=>{if(document.visibilityState==='visible')checkAll(true)}; // catch up due checks on return; no OS background promise
+  document.addEventListener('visibilitychange',vis);return()=>{clearInterval(t);document.removeEventListener('visibilitychange',vis)}},[store.auto]);
+ function addPreset(p:Omit<L.Integration,'id'>){if(L.hasSample(store))setStore(s=>L.purgeSamples(s));if(store.items.filter(i=>!i.sample).length>=20)return setMsg('Max 20 monitors v1.');if(store.items.some(i=>i.url===p.url))return setMsg('Already added.');setStore(s=>{const b=L.purgeSamples(s);return{...b,items:[...b.items,{...p,id:Math.random().toString(36).slice(2)}]}});setMsg(p.name+' added — press Check now.')}
  function addStarters(){const fresh=L.PRESETS.slice(0,4).filter(p=>!store.items.some(i=>i.url===p.url)).slice(0,20-store.items.length);
-  if(!fresh.length)return setMsg('Starter presets already added.');setStore(s=>({...s,items:[...s.items,...fresh.map(p=>({...p,id:Math.random().toString(36).slice(2)}))]}));setMsg(fresh.length+' starter monitors added — press Check all live.')}
+  if(!fresh.length)return setMsg('Starter presets already added.');setStore(s=>{const b=L.purgeSamples(s);return{...b,items:[...b.items,...fresh.map(p=>({...p,id:Math.random().toString(36).slice(2)}))]}});setMsg(fresh.length+' starter monitors added — press Check all live.')}
  function loadSamples(){const s=L.samples();setStore({items:s.items,history:s.history,incidents:s.incidents,auto:false});setTab('board');setMsg('Sample data loaded — labelled SAMPLE, generated relative to now, not real checks. Check now replaces a sample reading with a live one.')}
- function addCustom(){const err=L.validateUrl(form.url,form.allowLocal);if(err)return setMsg(err);if(store.items.length>=20)return setMsg('Max 20 monitors.');
-  if(store.items.some(i=>i.url===form.url))return setMsg('That URL is already monitored.');
-  setStore(s=>({...s,items:[...s.items,{id:Math.random().toString(36).slice(2),name:form.name||form.provider||'Integration',provider:form.provider,url:form.url,method:form.method as 'GET'|'HEAD',expected:Math.min(599,Math.max(100,+form.expected||200)),keyword:form.method==='GET'?form.keyword:'',timeoutMs:10000,intervalMin:Math.min(1440,Math.max(1,+form.intervalMin||5)),owner:form.owner,criticality:form.criticality as L.Integration['criticality'],slowMs:Math.max(0,+form.slowMs||2000),allowLocal:form.allowLocal}]}));setMsg('Added. No secrets stored — public health endpoints only.');setTab('board')}
+ function startEdit(it:L.Integration){setEditId(it.id);setForm({name:it.name,provider:it.provider,url:it.url,owner:it.owner,keyword:it.keyword,method:it.method,expected:it.expected,intervalMin:it.intervalMin,slowMs:it.slowMs,criticality:it.criticality,allowLocal:!!it.allowLocal});setTab('presets');setMsg('Editing '+it.name+' — history is kept.')}
+ function addCustom(){const err=L.validateUrl(form.url,form.allowLocal);if(err)return setMsg(err);
+  if(editId){if(store.items.some(i=>i.url===form.url&&i.id!==editId))return setMsg('That URL is already monitored.');
+   setStore(s=>({...L.purgeSamples(s,editId),items:L.editIntegration(L.purgeSamples(s,editId).items,editId,{name:form.name||form.provider||'Integration',provider:form.provider,url:form.url,method:form.method as 'GET'|'HEAD',expected:Math.min(599,Math.max(100,+form.expected||200)),keyword:form.method==='GET'?form.keyword:'',intervalMin:Math.min(1440,Math.max(1,+form.intervalMin||5)),owner:form.owner,criticality:form.criticality as L.Integration['criticality'],slowMs:Math.max(0,+form.slowMs||2000),allowLocal:form.allowLocal})}));
+   setEditId(null);setMsg('Monitor updated — history kept.');setTab('board');return}
+  if(store.items.filter(i=>!i.sample).length>=20)return setMsg('Max 20 monitors.');
+  if(store.items.some(i=>i.url===form.url&&!i.sample))return setMsg('That URL is already monitored.');
+  setStore(s=>{const b=L.purgeSamples(s);return{...b,items:[...b.items,{id:Math.random().toString(36).slice(2),name:form.name||form.provider||'Integration',provider:form.provider,url:form.url,method:form.method as 'GET'|'HEAD',expected:Math.min(599,Math.max(100,+form.expected||200)),keyword:form.method==='GET'?form.keyword:'',timeoutMs:10000,intervalMin:Math.min(1440,Math.max(1,+form.intervalMin||5)),owner:form.owner,criticality:form.criticality as L.Integration['criticality'],slowMs:Math.max(0,+form.slowMs||2000),allowLocal:form.allowLocal}]}});setMsg('Added. No secrets stored — public health endpoints only.');setTab('board')}
  function remove(it:L.Integration){setStore(s=>{const history={...s.history};delete history[it.id];return{...s,items:s.items.filter(x=>x.id!==it.id),history,incidents:s.incidents.filter(i=>i.integrationId!==it.id)}})}
  const dl=(name:string,text:string,type='text/plain')=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000)};
  const rank=(d:L.Display)=>({DOWN:0,SUSPECT:1,DEGRADED:2,RECOVERING:3,UNKNOWN:4,UP:5}[d]);
@@ -131,13 +143,13 @@ export default function App(){
      <polyline points={pts.map((c,i)=>`${pts.length<2?100:i*200/(pts.length-1)},${c.latencyMs?34-Math.min(32,c.latencyMs/90):34}`).join(' ')}/>
      {pts.map((c,i)=>c.state==='down'||c.state==='degraded'?<circle key={i} cx={pts.length<2?100:i*200/(pts.length-1)} cy={c.latencyMs?34-Math.min(32,c.latencyMs/90):34} r="2.4" className={c.state}/>:null)}
     </svg>
-    {last?<p className="small" title={fmt(last.at)}>checked {L.relativeTime(last.at)} · {last.mode}{last.sample?' · SAMPLE':''} {last.error&&<span className="err">· {last.error}</span>}</p>:<p className="small">Never checked — press Check now.</p>}
+    {last?<p className="small" title={fmt(last.at)}>checked {L.relativeTime(last.at)} ({fmt(last.at)}) · source: device ping · {last.mode}{last.sample?' · SAMPLE':''} {last.error&&<span className="err">· {last.error}</span>}</p>:<p className="small">Never checked — press Check now.</p>}
     <div className="row"><button className="primary" disabled={busy.has(it.id)} onClick={()=>checkOne(it)}>{busy.has(it.id)?'Pinging…':'Check now'}</button>
-    <button onClick={()=>remove(it)}>Remove</button></div></article>})}</section>
+    <button onClick={()=>startEdit(it)}>Edit</button><button onClick={()=>remove(it)}>Remove</button></div></article>})}</section>
    {store.items.length>0&&!visible.length&&<p className="note">Nothing in this filter — everything is {filter==='up'?'not up yet':'up'}. </p>}
    <p className="note">* Uptime is time-weighted over 24h from this device's own checks, coverage shown; unknown/opaque/throttled (429) excluded, slow/keyword-degraded counts against. CORS-blocked endpoints show reachable-unverified, never fake-up.</p>
   </main>}
-  {tab==='presets'&&<main><section className="card"><h2>Preset catalog — verified live, CORS-friendly</h2>
+  {tab==='presets'&&<main><section className="card"><h2>Statuspage preset directory — known public Statuspage APIs; press Check to verify live from this device (failure reads unknown, never up)</h2>
    <div className="row"><button className="primary" onClick={addStarters}>Add 4 starters (GitHub · Cloudflare · Discord · OpenAI)</button></div>
    {L.PRESETS.map(p=>{const added=store.items.some(i=>i.url===p.url);return <div className="preset" key={p.url}><div><b>{p.name}</b><p className="mono small">{p.url}</p><p className="small">{p.provider} · owner {p.owner} · {p.criticality} · keyword “{p.keyword||'—'}”</p></div><button className="primary" disabled={added} onClick={()=>addPreset(p)}>{added?'Added ✓':'Add'}</button></div>})}
    <p className="note">GitHub API itself is rate-limited (60/hr unauthenticated) — preset uses GitHub Status page API instead.</p></section>
@@ -154,7 +166,7 @@ export default function App(){
    <label>Slow above (ms)<input type="number" min={0} step={100} value={form.slowMs} onChange={e=>setForm({...form,slowMs:+e.target.value})}/></label>
    <label>Criticality<select value={form.criticality} onChange={e=>setForm({...form,criticality:e.target.value})}><option>critical</option><option>high</option><option>normal</option></select></label>
    <label className="chk"><input type="checkbox" checked={form.allowLocal} onChange={e=>setForm({...form,allowLocal:e.target.checked})}/> Allow localhost/LAN for this monitor</label></div>
-   <button className="primary" onClick={addCustom}>Add integration</button></section></main>}
+   <button className="primary" onClick={addCustom}>{editId?'Save changes':'Add integration'}</button>{editId&&<button onClick={()=>setEditId(null)}>Cancel edit</button>}</section></main>}
   {tab==='incidents'&&<main><section className="card"><h2>Incidents</h2><p>MTTR (closed): <b>{L.mttr(store.incidents)??'—'} min</b> · open: {store.incidents.filter(i=>!i.closedAt).length}</p>
    {store.incidents.slice().sort((a,b)=>b.openedAt-a.openedAt).map(i=><div className="preset" key={i.id}><div><b>{store.items.find(x=>x.id===i.integrationId)?.name||'removed'}</b>{i.sample&&<em className="tag"> SAMPLE</em>}<p className="small">{i.reason}</p><p className="small">{fmt(i.openedAt)} → {i.closedAt?fmt(i.closedAt):'OPEN'} · {dur(i.openedAt,i.closedAt??Date.now())}{i.closedAt?'':' so far'}</p></div><span className={i.closedAt?'state UP':'state DOWN'}>{i.closedAt?'CLOSED':'OPEN'}</span></div>)}
    {!store.incidents.length&&<p>No incidents yet. DOWN opens after 3 consecutive fails (slow/throttled checks in between don't reset the count).</p>}</section></main>}
@@ -165,13 +177,15 @@ export default function App(){
     setStore(s=>{const ids=new Set(items.map(i=>i.id));const history:Record<string,L.Check[]>={};for(const id of ids)if(s.history[id])history[id]=s.history[id];
      return{...s,items,history,incidents:s.incidents.filter(i=>ids.has(i.integrationId))}});
     setMsg(items.length+' imported (rows failing the URL guard were dropped).')}}/></label>
-   <button onClick={()=>dl('integrationpulse-backup.json',JSON.stringify(store,null,2),'application/json')}>JSON backup</button>
+   <button onClick={()=>dl('integrationpulse-backup.json',JSON.stringify(L.makeBackup(store),null,2),'application/json')}>JSON backup</button>
    <label className="btn">Restore<input type="file" accept=".json" hidden onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;
-    try{const next=sanitize(JSON.parse(await f.text()));if(store.items.length&&!confirm('Replace current data with this backup?'))return;setStore(next);setMsg('Backup restored ('+next.items.length+' monitors).')}catch{setMsg('That file is not a valid IntegrationPulse backup.')}}}/></label>
+    try{const parsed=L.parseBackup(await f.text());if(!parsed)throw new Error('bad');const next=sanitize({...parsed,auto:store.auto,webhookUrl:store.webhookUrl});if(store.items.length&&!confirm('Replace current data with this backup?'))return;setStore(next);setMsg('Backup restored ('+next.items.length+' monitors).')}catch{setMsg('That file is not a valid IntegrationPulse backup.')}}}/></label>
    <button onClick={()=>window.print()}>Print health report</button>
    <button onClick={loadSamples}>Load samples</button>
    <button onClick={()=>{if(confirm('Clear all monitors, history and incidents on this device?'))setStore(blank)}}>Clear all</button></div>
-   <p className="note">Data stays on this device. Alerts fire while app is open (Android notification / web). Honest limit: browser fetch — CORS can block full checks; opaque fallback is labelled reachable-unverified and excluded from uptime. The optional Python companion server in <span className="mono">server/</span> runs the same checks server-side (see its README).</p></section></main>}
-  <footer>IntegrationPulse · device-observed health · no secrets stored</footer>
+   <div className="form"><label>Alert webhook URL (optional, http/https, no credentials — payload has monitor/state/time only, never secrets)
+   <input placeholder="https://hooks.example.com/…" value={store.webhookUrl||''} onChange={e=>{const v=e.target.value;setStore(s=>({...s,webhookUrl:v}));setMsg(v&&L.validateWebhookUrl(v)?'Webhook: '+L.validateWebhookUrl(v):'')}}/></label></div>
+   <p className="note">Background checks: auto-check runs while the app is open and catches up when you return to it. Closed-app/OS background monitoring is not promised (Android background work is delayable, ~15-min minimum) — closed time reads UNKNOWN, never up. Data stays on this device. Alerts fire while app is open (Android notification / web). Honest limit: browser fetch — CORS can block full checks; opaque fallback is labelled reachable-unverified and excluded from uptime. The optional Python companion server in <span className="mono">server/</span> runs the same checks server-side (see its README).</p></section></main>}
+  <footer>IntegrationPulse v{L.VERSION} · device-observed health · source: this device · no secrets stored</footer>
  </div>
 }

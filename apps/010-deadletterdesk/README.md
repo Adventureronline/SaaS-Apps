@@ -9,32 +9,57 @@ failed deliveries land.
 
 ## Download
 
-- Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/deadletterdesk-v0.1.0/app-debug.apk)
-- Windows: [DeadLetterDesk_0.1.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/deadletterdesk-v0.1.0/DeadLetterDesk_0.1.0_x64-setup.exe) (MSI also on the [release page](https://github.com/Adventureronline/SaaS-Apps/releases/tag/deadletterdesk-v0.1.0))
+- Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/deadletterdesk-v0.3.0/app-debug.apk)
+- Windows: [DeadLetterDesk_0.3.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/deadletterdesk-v0.3.0/DeadLetterDesk_0.3.0_x64-setup.exe) (MSI also on the [release page](https://github.com/Adventureronline/SaaS-Apps/releases/tag/deadletterdesk-v0.3.0))
+
+Version 0.3.0 (advance pass): Stripe/GitHub/Svix import presets,
+Shopify/Slack/Twilio signature verification, redacted share exports, and
+replay-honesty fixes (3xx attempts count toward the dead-letter shelf;
+network/CORS errors are outcome-unknown, never low-risk).
 
 Unsigned free builds — SmartScreen / unknown-apps warnings expected.
 
 ## What it does
 
-- **Intake:** paste a failed delivery or bulk-import JSON/CSV with preview;
-  duplicates (same target + payload) skipped.
-- **Classification stamp:** retryable (429/408/425/5xx/network) vs permanent
-  (most 4xx, and 3xx redirects — never followed, never counted as landed) vs
-  **unknown** (timeout — never relabelled "failed"), with the why.
+- **Intake:** paste a failed delivery or bulk-import with preview. Stripe
+  event/list, GitHub webhook-delivery and Svix message/attempt exports are
+  auto-detected as presets (bad rows skipped and counted; provenance +
+  checked-at stamped on each parcel). Provider API URLs are never used as
+  the replay target — exports that omit the target import target-less and
+  you edit it in place on the desk. Generic JSON/CSV still work; re-import
+  dedupes (same target + payload).
+- **Classification stamp:** retryable (429/408/425/5xx — receiver answered
+  and refused) vs permanent (most 4xx, and 3xx redirects — never followed,
+  never counted as landed) vs **unknown** (timeout, network/CORS error with
+  no answer — may have landed, never relabelled "failed", never low-risk),
+  with the why.
 - **Duplicate-risk rating before replay:** timeout + no dedupe id = high;
   idempotency key, provider delivery id (GitHub/Shopify/Svix headers) or
   event id present = elevated; clean refusal = low.
 - **Onboarding:** empty desk explains the 3-step shift; 6 labelled SAMPLE
   parcels (Stripe/GitHub/Shopify/Twilio/custom billing, timestamped relative
   to load, realistic payloads/headers) cover every stamp and risk level and
-  replay safely to httpbin. Search + filters; samples clear separately.
+  replay safely to httpbin. Search + filters; samples are excluded from
+  desk totals, labelled in every export, auto-cleared by your first real
+  parcel, and clearable separately.
 - **Real replay:** POSTs the exact stored payload from your device after a
   confirm dialog showing target + payload SHA-256 + risk. Attempt timeline
-  with status/latency/response excerpt; 5 failed attempts → dead-letter shelf.
+  with status/latency/response excerpt; 5 failed attempts → dead-letter
+  shelf (3xx redirect attempts count — a receiver that keeps redirecting
+  never accepted the payload). Parcels edit in place (target/payload/status)
+  with attempts and provenance kept.
 - **Signature desk:** verify Stripe (`t=…,v1=…`, 5-minute window, multiple
-  `v1=` values during secret rotation accepted if any matches) and GitHub
-  (`sha256=…`) HMAC-SHA256 locally. Secret typed per check, never stored.
-- **Vault:** evidence CSV (formula-neutralized), JSON backup/restore, print.
+  `v1=` values during secret rotation accepted if any matches), GitHub
+  (`sha256=…`), Shopify (base64 HMAC-SHA256 of the raw body), Slack (`v0=…`
+  HMAC with timestamp tolerance) and Twilio (HMAC-SHA1 over URL + sorted
+  params) locally. Secret typed per check, cleared after, never stored or
+  exported; a tampered body or wrong secret fails every scheme.
+- **Vault:** evidence CSV (formula-neutralized) and share JSON are
+  **redacted before export** — secret-like keys (authorization, api_key,
+  token, password, signature…) and values (`sk_live…`, `Bearer…`, private
+  keys, JWTs) masked, SAMPLE parcels labelled. The private JSON backup is
+  the full-fidelity restore path (payloads as-is — keep it safe, samples
+  excluded); restore round-trips and skips bad/duplicate rows. Print.
 
 ## Honest limits
 
@@ -77,14 +102,18 @@ Companion API mirroring the app's desk logic server-side:
 - `POST /deliveries` — intake; classifies retryable/permanent/**unknown**,
   rates duplicate risk, dedupes same target+payload, redacts credential
   headers before storage.
-- `POST /deliveries/{id}/verify` — Stripe/GitHub HMAC-SHA256 verification.
-  Secret is per-request only: never stored, logged, or echoed.
+- `POST /deliveries/{id}/verify` — Stripe/GitHub/Shopify/Slack/Twilio
+  signature verification (Slack takes `timestamp`, Twilio takes optional
+  `url`, defaulting to the target). Secret is per-request only: never
+  stored, logged, or echoed.
 - `POST /deliveries/{id}/replay` — real httpx send of the exact payload.
   High duplicate risk needs `acknowledge_duplicate_risk: true`
   (DO NOT DOUBLE-FRANK gate); SSRF guards block metadata/link-local and
   private/loopback targets (DNS resolved and checked) unless
-  `allow_local: true`. Attempt timeline in SQLite; 5 failures →
-  dead-letter state.
+  `allow_local: true`. Attempt timeline in SQLite; 5 failed replays →
+  dead-letter state, 3xx attempts included. Network-error replays record
+  outcome-unknown (may have landed), so duplicate risk is re-rated
+  elevated/high, never low.
 - `POST /deliveries/{id}/replay/queue` — enqueue on Redis; the worker
   (`python -m app.worker`) replays from the queue, re-checking delivered
   state and the duplicate-risk gate at send time (state can change after
@@ -103,7 +132,7 @@ docker compose up --build        # api :8000 + worker + redis
 # or without Docker:
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 QUEUE_BACKEND=fake .venv/bin/uvicorn app.main:app --port 8000
-.venv/bin/python -m pytest -q    # 20 tests
+.venv/bin/python -m pytest -q    # 23 tests
 ```
 
 API docs at `http://localhost:8000/docs`. Architecture:

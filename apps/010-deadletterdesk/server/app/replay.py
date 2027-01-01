@@ -52,7 +52,7 @@ async def run_replay(db_path: str | None, delivery_id: str, allow_local: bool = 
     except httpx.HTTPError as exc:
         latency = int((time.monotonic() - started) * 1000)
         return db.record_attempt(db_path, delivery_id, status=None, latency_ms=latency,
-                                 note=f"replay network error: {type(exc).__name__}")
+                                 note=f"replay network error: {type(exc).__name__} — outcome unknown, may have landed")
     except BaseException:
         db.release_claim(db_path, delivery_id)
         raise

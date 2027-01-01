@@ -140,7 +140,8 @@ def list_deliveries(path: str | None, state: str | None = None) -> list[dict]:
 def record_attempt(path: str | None, delivery_id: str, *, status: int | None,
                    latency_ms: int | None, note: str, max_failures: int = 5) -> dict:
     """Append a replay attempt; update state: 2xx delivered, >=max_failures
-    failed replays dead-letter, otherwise 'ready' with the new last status."""
+    failed replays dead-letter (3xx counts — a redirect never accepted the
+    payload), otherwise 'ready' with the new last status."""
     with connect(path) as conn:
         conn.execute(
             "INSERT INTO attempts (delivery_id, at, status, latency_ms, note) VALUES (?,?,?,?,?)",
@@ -149,7 +150,7 @@ def record_attempt(path: str | None, delivery_id: str, *, status: int | None,
         # failed *replays*, so 5 replay failures are needed, not 4 + intake.
         failures = conn.execute(
             "SELECT COUNT(*) AS n FROM attempts WHERE delivery_id=?"
-            " AND (status IS NULL OR status >= 400)"
+            " AND (status IS NULL OR status < 200 OR status >= 300)"
             " AND note != 'original failure (intake)'", (delivery_id,)).fetchone()["n"]
         if status is not None and 200 <= status < 300:
             state = "delivered"

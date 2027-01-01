@@ -17,8 +17,8 @@ Renamed from SurfaceLedger to PerimeterMap (2026-12-26). The downloadable
 builds below are still the previous v0.1.0 release under the old name/tag;
 a PerimeterMap-named release has not been cut yet.
 
-- Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/app-debug.apk)
-- Windows: [SurfaceLedger_0.1.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.1.0/SurfaceLedger_0.1.0_x64-setup.exe) (MSI also on the [release page](https://github.com/Adventureronline/SaaS-Apps/releases/tag/surfaceledger-v0.1.0))
+- Android: [app-debug.apk](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.3.0/PerimeterMap-v0.3.0-debug.apk)
+- Windows: [SurfaceLedger_0.3.0_x64-setup.exe](https://github.com/Adventureronline/SaaS-Apps/releases/download/surfaceledger-v0.3.0/PerimeterMap_0.3.0_x64-setup.exe) (MSI also on the [release page](https://github.com/Adventureronline/SaaS-Apps/releases/tag/surfaceledger-v0.3.0))
 
 Unsigned free builds — SmartScreen / unknown-apps warnings expected
 (*More info → Run anyway* / *Install anyway*).
@@ -102,3 +102,9 @@ network fixtures; live proof `docs/live-server-proof.txt` (example.com
 Design: cartography map room — parchment, contour rings, compass rose,
 deep navy + copper, asset pins. Distinct from DeadLetterDesk postroom and
 IntegrationPulse oscilloscope. Reduced-motion respected.
+
+## Advance v0.3.0
+- Shodan InternetDB (passive, no key) per resolved IP: open ports + known CVEs with source + checked-at; lookup failure/404 = unknown, never "clean". Risky ports and CVEs become findings. Note InternetDB coverage/terms: passive scan data, may be stale.
+- DKIM (common-selector probe; none found = unknown, selector may differ), CAA, MTA-STS and TLS-RPT checks via DNS-over-HTTPS; failed lookups read unknown, not missing.
+- co.uk/co.in and other second-level suffixes parse to the correct registrable domain; www is no longer silently stripped — charting www.example.com scans that host, add the apex separately.
+- SAMPLE data excluded from risk score and purged on first real domain/import/scan; exports label SAMPLE. Edit domain owner and asset owner/status/notes in place; backup restore round-trip with dedupe.

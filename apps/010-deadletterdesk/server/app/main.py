@@ -1,7 +1,7 @@
 """DeadLetterDesk replay service — FastAPI + SQLite + Redis queue.
 
 Companion backend for the DeadLetterDesk app (App #10): intake of failed
-webhook deliveries, classification + duplicate-risk, Stripe/GitHub signature
+webhook deliveries, classification + duplicate-risk, Stripe/GitHub/Shopify/Slack/Twilio signature
 verification (secret per request, never stored), and real guarded replay.
 
 Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000
@@ -18,7 +18,8 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from . import db
-from .logic import BlockedUrl, validate_url, verify_github, verify_stripe
+from .logic import (BlockedUrl, validate_url, verify_github, verify_shopify,
+                    verify_slack, verify_stripe, verify_twilio)
 from .queue import enqueue_replay, get_client, queue_depth
 from .replay import run_replay
 
@@ -34,7 +35,9 @@ class DeliveryIn(BaseModel):
 
 
 class VerifyIn(BaseModel):
-    provider: str = Field(pattern="^(stripe|github)$")
+    provider: str = Field(pattern="^(stripe|github|shopify|slack|twilio)$")
+    timestamp: str | None = Field(default=None, max_length=32)  # Slack
+    url: str | None = Field(default=None, max_length=2048)  # Twilio (defaults to target_url)
     signature_header: str = Field(max_length=4096)
     secret: str = Field(min_length=1, max_length=512)  # per-request only: never stored, logged, or echoed back
 
@@ -52,7 +55,7 @@ def create_app(db_path: str | None = None,
         db.init_db(db_path)
         yield
 
-    app = FastAPI(title="DeadLetterDesk API", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="DeadLetterDesk API", version="0.3.0", lifespan=lifespan)
     app.state.db_path = db_path
     app.state.transport = transport
     app.state.queue_client = queue_client
@@ -85,7 +88,7 @@ def create_app(db_path: str | None = None,
 
     @app.get("/health")
     def health() -> dict:
-        return {"ok": True, "service": "deadletterdesk", "version": "0.2.0"}
+        return {"ok": True, "service": "deadletterdesk", "version": "0.3.0"}
 
     @app.post("/deliveries", status_code=201)
     def intake(body: DeliveryIn) -> dict:
@@ -123,6 +126,14 @@ def create_app(db_path: str | None = None,
         delivery = _get_or_404(delivery_id)
         if body.provider == "stripe":
             result = verify_stripe(delivery["payload"], body.signature_header, body.secret)
+        elif body.provider == "shopify":
+            result = verify_shopify(delivery["payload"], body.signature_header, body.secret)
+        elif body.provider == "slack":
+            result = verify_slack(delivery["payload"], body.signature_header,
+                                  body.timestamp, body.secret)
+        elif body.provider == "twilio":
+            result = verify_twilio(body.url or delivery["target_url"],
+                                   delivery["payload"], body.signature_header, body.secret)
         else:
             result = verify_github(delivery["payload"], body.signature_header, body.secret)
         return {"delivery_id": delivery_id, **result}  # secret never echoed

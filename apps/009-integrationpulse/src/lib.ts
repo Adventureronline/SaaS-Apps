@@ -9,6 +9,14 @@ export const PRESETS:Omit<Integration,'id'>[]=[
 {name:'OpenAI Status',provider:'OpenAI',url:'https://status.openai.com/api/v2/status.json',method:'GET',expected:200,keyword:'indicator',timeoutMs:8000,intervalMin:5,owner:'AI',criticality:'high',slowMs:2000},
 {name:'Vercel Status',provider:'Vercel',url:'https://www.vercel-status.com/api/v2/status.json',method:'GET',expected:200,keyword:'indicator',timeoutMs:8000,intervalMin:5,owner:'Platform',criticality:'high',slowMs:2000},
 {name:'JSONPlaceholder API',provider:'JSONPlaceholder',url:'https://jsonplaceholder.typicode.com/posts/1',method:'GET',expected:200,keyword:'userId',timeoutMs:8000,intervalMin:5,owner:'Engineering',criticality:'normal',slowMs:2000},
+{name:'Stripe Status',provider:'Stripe',url:'https://status.stripe.com/api/v2/status.json',method:'GET',expected:200,keyword:'indicator',timeoutMs:8000,intervalMin:5,owner:'Payments',criticality:'critical',slowMs:2000},
+{name:'Atlassian Status',provider:'Atlassian',url:'https://status.atlassian.com/api/v2/status.json',method:'GET',expected:200,keyword:'indicator',timeoutMs:8000,intervalMin:5,owner:'Platform',criticality:'normal',slowMs:2000},
+{name:'Datadog Status',provider:'Datadog',url:'https://status.datadoghq.com/api/v2/status.json',method:'GET',expected:200,keyword:'indicator',timeoutMs:8000,intervalMin:5,owner:'Platform',criticality:'high',slowMs:2000},
+{name:'Sentry Status',provider:'Sentry',url:'https://status.sentry.io/api/v2/status.json',method:'GET',expected:200,keyword:'indicator',timeoutMs:8000,intervalMin:5,owner:'Engineering',criticality:'normal',slowMs:2000},
+{name:'npm Status',provider:'npm',url:'https://status.npmjs.org/api/v2/status.json',method:'GET',expected:200,keyword:'indicator',timeoutMs:8000,intervalMin:5,owner:'Engineering',criticality:'normal',slowMs:2000},
+{name:'Docker Status',provider:'Docker',url:'https://status.docker.com/api/v2/status.json',method:'GET',expected:200,keyword:'indicator',timeoutMs:8000,intervalMin:5,owner:'Platform',criticality:'normal',slowMs:2000},
+{name:'Twilio Status',provider:'Twilio',url:'https://status.twilio.com/api/v2/status.json',method:'GET',expected:200,keyword:'indicator',timeoutMs:8000,intervalMin:5,owner:'Support',criticality:'high',slowMs:2000},
+{name:'PagerDuty Status',provider:'PagerDuty',url:'https://status.pagerduty.com/api/v2/status.json',method:'GET',expected:200,keyword:'indicator',timeoutMs:8000,intervalMin:5,owner:'Platform',criticality:'high',slowMs:2000},
 {name:'httpbin 200',provider:'httpbin',url:'https://httpbin.org/status/200',method:'GET',expected:200,keyword:'',timeoutMs:8000,intervalMin:5,owner:'Engineering',criticality:'normal',slowMs:2000}];
 export function classify(status:number|null,expected:number,latency:number|null,slowMs:number,keywordOk:boolean,err=''): {state:State;error:string}{
  if(err) return {state:'down',error:err};
@@ -32,7 +40,7 @@ export function errorClass(e:unknown,aborted:boolean):string{
 // against uptime (the integration answered, but wrongly or too slowly).
 export const isNeutral=(c:Check)=>c.mode!=='full'||c.state==='unknown'||c.state==='degraded'||c.status===429;
 export function uptime(checks:Check[],since:number):number|null{
- const c=checks.filter(x=>x.at>=since&&x.mode==='full'&&x.state!=='unknown'&&x.status!==429); if(!c.length)return null;
+ const c=checks.filter(x=>!x.sample&&x.at>=since&&x.mode==='full'&&x.state!=='unknown'&&x.status!==429); if(!c.length)return null;
  return Math.round(1000*c.filter(x=>x.state==='up').length/c.length)/10;
 }
 // Opens/closes a single incident record. The 3-down / 2-up thresholds live in
@@ -46,13 +54,13 @@ export function applyCheck(_prev:State|undefined,check:Check,incidents:Incident[
  return out;
 }
 export function mttr(incidents:Incident[]):number|null{
- const c=incidents.filter(i=>i.closedAt); if(!c.length)return null;
+ const c=incidents.filter(i=>i.closedAt&&!i.sample); if(!c.length)return null;
  return Math.round(c.reduce((a,i)=>a+(i.closedAt!-i.openedAt),0)/c.length/60000);
 }
 export const csvCell=(v:string)=>{const s=/^[=+\-@\t\r]/.test(v)?"'"+v:v;return `"${s.replace(/"/g,'""')}"`};
 export function toCsv(items:Integration[]):string{
- const h='name,provider,url,method,expected,keyword,timeoutMs,intervalMin,owner,criticality,slowMs,allowLocal';
- return [h,...items.map(i=>[i.name,i.provider,i.url,i.method,i.expected,i.keyword,i.timeoutMs,i.intervalMin,i.owner,i.criticality,i.slowMs,i.allowLocal?'true':'false'].map(x=>csvCell(String(x))).join(','))].join('\n');
+ const h='name,provider,url,method,expected,keyword,timeoutMs,intervalMin,owner,criticality,slowMs,allowLocal,sample';
+ return [h,...items.map(i=>[i.name,i.provider,i.url,i.method,i.expected,i.keyword,i.timeoutMs,i.intervalMin,i.owner,i.criticality,i.slowMs,i.allowLocal?'true':'false',i.sample?'SAMPLE':''].map(x=>csvCell(String(x))).join(','))].join('\n');
 }
 export function parseCsv(text:string):Integration[]{
  const lines=text.trim().split(/\r?\n/); if(lines.length<2)return[];
@@ -63,7 +71,7 @@ export function parseCsv(text:string):Integration[]{
   return {id:Math.random().toString(36).slice(2),name:g('name')||'Unnamed',provider:g('provider'),url:g('url'),method:(g('method')==='HEAD'?'HEAD':'GET') as 'GET'|'HEAD',expected:Math.min(599,Math.max(100,+g('expected')||200)),keyword:g('keyword'),timeoutMs:Math.min(20000,Math.max(1000,+g('timeoutms')||8000)),intervalMin:Math.min(1440,Math.max(1,+g('intervalmin')||5)),owner:g('owner'),criticality:(['critical','high'].includes(g('criticality'))?g('criticality'):'normal') as Integration['criticality'],slowMs:Math.max(0,+g('slowms')||2000),allowLocal};
  // Imported rows get the same SSRF guard as hand-typed ones: a CSV must not
  // smuggle in a metadata/LAN monitor the form would have rejected.
- }).filter(i=>validateUrl(i.url,i.allowLocal)==='');
+ }).filter(i=>validateUrl(i.url,i.allowLocal)==='').filter((i,idx,a)=>a.findIndex(x=>x.url===i.url)===idx); // dedupe re-import by URL
 }
 // Sample history is generated relative to `now` at the monitors' own 5-minute
 // interval over the last 12 hours, so uptime/coverage/MTTR on screen are the
@@ -176,7 +184,7 @@ export function percentile(vals:number[],p:number):number|null{
 export function weightedUptime(checks:Check[],since:number,now:number,intervalMs:number):{pct:number|null;coverage:number}{
  // Segment boundaries come from the next check of any kind, so an excluded
  // 429/unknown minute is credited to nobody instead of extending the last up.
- const c=checks.filter(x=>x.at>=since&&x.mode==='full').sort((a,b)=>a.at-b.at);
+ const c=checks.filter(x=>!x.sample&&x.at>=since&&x.mode==='full').sort((a,b)=>a.at-b.at);
  let up=0,total=0; c.forEach((x,i)=>{if(x.state==='unknown'||x.status===429)return;const end=Math.min(now,(c[i+1]?.at??now),x.at+2*intervalMs);const d=Math.max(0,end-x.at);total+=d;if(x.state==='up')up+=d});
  return{pct:total?Math.round(1000*up/total)/10:null,coverage:Math.min(100,Math.round(100*total/Math.max(1,now-since)))};
 }
@@ -186,4 +194,45 @@ export function relativeTime(t:number,now=Date.now()):string{
  const m=Math.round(s/60); if(m<60)return`${m}m ago`;
  const h=Math.round(m/60); if(h<24)return`${h}h ago`;
  return`${Math.round(h/24)}d ago`;
+}
+
+// ---- Advance pass v0.3.0 ----
+export const VERSION='0.3.0';
+export interface StoreLike{items:Integration[];history:Record<string,Check[]>;incidents:Incident[]}
+// First real data purges SAMPLE: sample monitors/history/incidents removed;
+// a sample monitor being live-checked is kept but unmarked with clean history.
+export function purgeSamples<T extends StoreLike>(store:T,keepId?:string):T{
+ const items=store.items.filter(i=>!i.sample||i.id===keepId).map(i=>i.id===keepId?{...i,sample:false}:i);
+ const ids=new Set(items.map(i=>i.id));const history:Record<string,Check[]>={};
+ for(const id of ids)history[id]=(store.history[id]||[]).filter(c=>!c.sample);
+ return{...store,items,history,incidents:store.incidents.filter(i=>!i.sample&&ids.has(i.integrationId))};
+}
+export const hasSample=(s:StoreLike)=>s.items.some(i=>i.sample)||s.incidents.some(i=>i.sample)||Object.values(s.history).flat().some(c=>c.sample);
+// Alert webhook: http/https only, no credentials, no private/metadata targets.
+export function validateWebhookUrl(u:string):string{
+ if(!u)return'';
+ const err=validateUrl(u,false); if(err)return err;
+ try{const url=new URL(u); if(url.protocol!=='https:'&&url.protocol!=='http:')return'only http/https'}catch{return'invalid URL'}
+ return'';
+}
+// Payload carries no secrets: no headers/tokens, URL query secrets redacted.
+export function buildAlertPayload(it:Integration,state:string,check:Check){
+ return{app:'IntegrationPulse',version:VERSION,monitor:it.name,provider:it.provider,state,
+  checkedAt:new Date(check.at).toISOString(),status:check.status,latencyMs:check.latencyMs,
+  error:check.error.replace(/([?&](?:token|key|secret|password|auth)=)[^&\s]*/gi,'$1REDACTED'),
+  url:redactUrl(it.url),source:'device-observed'};
+}
+export function makeBackup<T extends StoreLike>(store:T){return{app:'IntegrationPulse',version:VERSION,exportedAt:new Date().toISOString(),sample:hasSample(store),store}}
+export function parseBackup(text:string):StoreLike|null{
+ try{const raw=JSON.parse(text);const s=(raw&&raw.store)?raw.store:raw;
+  if(!s||!Array.isArray(s.items))return null;
+  const seen=new Set<string>();
+  const items:Integration[]=s.items.filter((i:Integration)=>i&&typeof i.url==='string'&&validateUrl(i.url,!!i.allowLocal)===''&&!seen.has(i.url)&&(seen.add(i.url),true)).slice(0,20);
+  const ids=new Set(items.map((i:Integration)=>i.id));const history:Record<string,Check[]>={};
+  for(const id of ids)if(Array.isArray(s.history?.[id]))history[id]=s.history[id].filter((c:Check)=>c&&typeof c.at==='number').slice(-200);
+  return{items,history,incidents:(Array.isArray(s.incidents)?s.incidents:[]).filter((i:Incident)=>i&&ids.has(i.integrationId))};
+ }catch{return null}
+}
+export function editIntegration(items:Integration[],id:string,patch:Partial<Integration>):Integration[]{
+ return items.map(i=>i.id===id?{...i,...patch,id:i.id,sample:false}:i);
 }

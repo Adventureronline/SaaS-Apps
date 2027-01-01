@@ -5,8 +5,8 @@ or erroring right now, since when, and who owns it? IntegrationPulse pings
 live endpoints **from your device** (first app in the series that does).
 
 ## Download
-- Android: https://github.com/Adventureronline/SaaS-Apps/releases/download/integrationpulse-v0.1.0/app-debug.apk
-- Windows: https://github.com/Adventureronline/SaaS-Apps/releases/download/integrationpulse-v0.1.0/IntegrationPulse_0.1.0_x64-setup.exe
+- Android: https://github.com/Adventureronline/SaaS-Apps/releases/download/integrationpulse-v0.3.0/IntegrationPulse-v0.3.0-debug.apk
+- Windows: https://github.com/Adventureronline/SaaS-Apps/releases/download/integrationpulse-v0.3.0/IntegrationPulse_0.3.0_x64-setup.exe
 Unsigned free builds — SmartScreen / unknown-apps warnings expected.
 
 ## Features
@@ -36,7 +36,7 @@ Unsigned free builds — SmartScreen / unknown-apps warnings expected.
 ## Stack
 **Frontend/app:** React + TypeScript + Vite, Capacitor (Android), Tauri/Rust
 (Windows), GitHub Actions CI/CD.
-**Backend (retrofit v0.2, `server/`):** Python + FastAPI companion API,
+**Backend (retrofit, `server/`):** Python + FastAPI companion API,
 SQLite schema (integrations/checks/incidents), Redis check queue + worker,
 Docker Compose (`docker compose up` in `server/`), pytest. Same
 classification/incident/uptime rules server-side, SSRF-guarded checks —
@@ -52,3 +52,10 @@ see `server/README.md`.
 - No background monitoring when app closed; that time is UNKNOWN.
 - Uptime is device-observed, not a global SLA measurement.
 - GitHub API is 60/hr unauthenticated — preset uses GitHub Status API.
+
+## Advance v0.3.0
+- Sample history is excluded from uptime/MTTR; first real import/add/live-check purges SAMPLE data (a sample monitor you live-check is kept, unmarked, with clean history).
+- Statuspage preset directory (GitHub, Cloudflare, Discord, OpenAI, Vercel, Stripe, Atlassian, Datadog, Sentry, npm, Docker, Twilio, PagerDuty) — known public Statuspage APIs, verified by your own live check; failure reads unknown, never up. Provenance: source + checked-at shown per monitor.
+- Alert webhook (Vault): http/https only, no credentials/private targets; payload is monitor/state/time/status only, secrets redacted, never headers/tokens.
+- Edit monitors in place (history kept); backup export/restore round-trip; CSV import dedupes by URL; exports label SAMPLE.
+- Background checks, honest limit: auto-check runs while the app is open and catches up on return. Closed-app/OS background monitoring is not promised (Android background work is delayable, ~15-min minimum); closed time is UNKNOWN, never counted as up. CORS-opaque results read reachable-unverified (unknown), excluded from uptime.

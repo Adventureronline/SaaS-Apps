@@ -1,11 +1,12 @@
 """DeadLetterDesk domain logic — mirrors src/lib.ts in the desktop/mobile app.
 
-Classification stamps, duplicate-risk rating, Stripe/GitHub HMAC signature
+Classification stamps, duplicate-risk rating, Stripe/GitHub/Shopify/Slack/Twilio HMAC signature
 verification, and SSRF guards for replay targets. Secrets are used in-memory
 per verification request only; nothing here stores or logs them.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import ipaddress
@@ -13,11 +14,14 @@ import json
 import re
 import socket
 import time
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 METADATA_HOSTS = {"metadata.google.internal", "metadata.google"}
 METADATA_IPS = {"169.254.169.254", "100.100.100.200", "fd00:ec2::254"}
 SENSITIVE_HEADERS = {"authorization", "cookie", "x-api-key", "api-key", "x-auth-token"}
+SENSITIVE_HEADER_RE = re.compile(
+    r"authorization|api[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token"
+    r"|password|passwd|secret|cookie|credential|session[-_]?id", re.I)
 
 
 class BlockedUrl(ValueError):
@@ -47,9 +51,9 @@ def classify(last_status: int | None, last_error: str = "") -> dict:
     if re.search(r"timeout|timed out|etimedout|abort", e):
         return {"kind": "unknown",
                 "why": "Timeout — receiver may have processed it and answered too slowly. Never relabel this 'failed'."}
-    if re.search(r"network|dns|fetch|connection|econn|socket|name_not_resolved|unreachable", e):
-        return {"kind": "retryable",
-                "why": "Network error before an answer — likely never arrived, but not proven."}
+    if re.search(r"network|dns|fetch|connection|econn|socket|name_not_resolved|unreachable|cors|reset", e):
+        return {"kind": "unknown",
+                "why": "Network/CORS error with no answer — the request may have landed and the reply was lost, or it may never have arrived. Outcome unknown, never 'failed' and never low-risk."}
     return {"kind": "unknown",
             "why": "No status and no clear error — outcome unknown. Treat as possibly delivered."}
 
@@ -91,7 +95,7 @@ def duplicate_risk(state: str, last_status: int | None, last_error: str,
         return {"level": "low", "idempotency_key": key,
                 "why": "Receiver refused it; duplicate risk low, but replay unchanged will fail again."}
     return {"level": "low", "idempotency_key": key,
-            "why": "Receiver answered and refused (or never got it) — replay duplicate risk is low."}
+            "why": "Receiver answered and refused — replay duplicate risk is low."}
 
 
 def payload_sha256(payload: str) -> str:
@@ -100,7 +104,8 @@ def payload_sha256(payload: str) -> str:
 
 def redact_headers(headers: dict) -> dict:
     """Never persist credential headers; signature headers are not secrets."""
-    return {k: ("[redacted]" if k.lower() in SENSITIVE_HEADERS else str(v))
+    return {k: ("[redacted]" if k.lower() in SENSITIVE_HEADERS or SENSITIVE_HEADER_RE.search(k)
+                else str(v))
             for k, v in (headers or {}).items()}
 
 
@@ -141,6 +146,64 @@ def verify_stripe(payload: str, signature_header: str, secret: str,
     return {"ok": ok, "provider": "stripe",
             "why": "Signature valid and timestamp fresh." if ok
                    else "Signature does not match payload + secret."}
+
+def verify_shopify(payload: str, signature_header: str, secret: str) -> dict:
+    """Shopify: X-Shopify-Hmac-Sha256 = base64(HMAC-SHA256(raw body, secret))."""
+    expected = base64.b64encode(
+        hmac.new(secret.encode(), payload.encode(), hashlib.sha256).digest()).decode()
+    ok = bool(secret) and hmac.compare_digest(expected, (signature_header or "").strip())
+    return {"ok": ok, "provider": "shopify",
+            "why": "Shopify base64 HMAC-SHA256 matches the exact raw body." if ok
+                   else "Shopify signature does not match payload + secret — tampered body or wrong secret."}
+
+
+def verify_slack(payload: str, signature_header: str, timestamp: str | int | None,
+                 secret: str, now_sec: int | None = None, tolerance_sec: int = 300) -> dict:
+    """Slack: v0=hex(HMAC-SHA256("v0:{timestamp}:{raw body}", signing secret))."""
+    try:
+        t = int(timestamp)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return {"ok": False, "provider": "slack",
+                "why": "Missing/invalid X-Slack-Request-Timestamp."}
+    now = int(time.time()) if now_sec is None else now_sec
+    if abs(now - t) > tolerance_sec:
+        return {"ok": False, "provider": "slack",
+                "why": f"Slack timestamp outside {tolerance_sec}s window — possible replay attack or clock skew."}
+    expected = "v0=" + _hmac_hex(secret, f"v0:{t}:{payload}")
+    ok = bool(secret) and hmac.compare_digest(
+        expected, (signature_header or "").strip().lower())
+    return {"ok": ok, "provider": "slack",
+            "why": "Slack v0 signature valid and timestamp fresh." if ok
+                   else "Slack signature does not match payload + timestamp + secret — tampered body or wrong secret."}
+
+
+def verify_twilio(url: str, params, signature_header: str, secret: str) -> dict:
+    """Twilio: base64(HMAC-SHA1(url + sorted param name/value pairs, auth token)).
+    Params may be a dict, a form-encoded string, or a JSON object string."""
+    if not (url or "").strip():
+        return {"ok": False, "provider": "twilio",
+                "why": "Twilio signing needs the exact webhook URL Twilio called."}
+    if isinstance(params, dict):
+        entries = [(str(k), str(v)) for k, v in params.items()]
+    elif isinstance(params, str) and params.strip().startswith("{"):
+        try:
+            obj = json.loads(params)
+            entries = [(str(k), str(v)) for k, v in obj.items()]
+        except (ValueError, AttributeError):
+            return {"ok": False, "provider": "twilio",
+                    "why": "Params are neither form-encoded nor a JSON object."}
+    elif isinstance(params, str):
+        entries = parse_qsl(params, keep_blank_values=True)
+    else:
+        entries = []
+    entries.sort(key=lambda kv: kv[0])
+    data = url.strip() + "".join(k + v for k, v in entries)
+    expected = base64.b64encode(
+        hmac.new(secret.encode(), data.encode(), hashlib.sha1).digest()).decode()
+    ok = bool(secret) and hmac.compare_digest(expected, (signature_header or "").strip())
+    return {"ok": ok, "provider": "twilio",
+            "why": "Twilio HMAC-SHA1 over URL + sorted params matches." if ok
+                   else "Twilio signature does not match URL + params + secret — tampered params/URL or wrong auth token."}
 
 
 def _ip_blocked(ip, allow_local: bool) -> str | None:
