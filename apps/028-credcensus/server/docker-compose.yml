@@ -1,0 +1,15 @@
+# Local dev: CredCensus API + PostgreSQL. Change password before non-local use.
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      DATABASE_URL: postgresql://credcensus:changeme@postgres:5432/credcensus
+    depends_on:
+      postgres: {condition: service_healthy}
+  postgres:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: credcensus, POSTGRES_PASSWORD: changeme, POSTGRES_DB: credcensus}
+    volumes: [pg-data:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL","pg_isready -U credcensus"], interval: 3s, timeout: 3s, retries: 10}
+volumes: {pg-data: {}}
