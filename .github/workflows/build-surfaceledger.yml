@@ -1,4 +1,4 @@
-name: Build SurfaceLedger
+name: Build SurfaceLedger v0.3.0
 
 on:
   workflow_dispatch:
