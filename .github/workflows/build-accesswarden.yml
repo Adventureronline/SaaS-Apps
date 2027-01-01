@@ -1,4 +1,4 @@
-name: Build AccessWarden
+name: Build AccessWarden v0.3.0
 
 on:
   push:
