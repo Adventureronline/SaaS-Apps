@@ -1,4 +1,4 @@
-name: Build AnswerLedger
+name: Build AnswerLedger v0.3.0
 
 on:
   push:
