@@ -1,4 +1,4 @@
-name: Build VaultVerify
+name: Build VaultVerify v0.3.0
 
 on:
   workflow_dispatch:
