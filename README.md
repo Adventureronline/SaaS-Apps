@@ -49,9 +49,9 @@ Installers are **not** inside the code folders — they are on each app's
 | **031 ScopeWhatIf** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/scopewhatif-v0.2.0/ScopeWhatIf-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/scopewhatif-v0.2.0/ScopeWhatIf_0.2.0_x64-setup.exe) |
 
 All releases: https://github.com/Adventureronline/SaaS-Apps/releases
-| **032 RunbookRehearsal** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/runbookrehearsal-v0.2.0/RunbookRehearsal-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/runbookrehearsal-v0.2.0/RunbookRehearsal-v0.2.0-setup.exe) |
-| **033 HandoffDesk** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/handoffdesk-v0.2.0/HandoffDesk-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/handoffdesk-v0.2.0/HandoffDesk-v0.2.0-setup.exe) |
-| **034 CostWatcher** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/costwatcher-v0.2.0/CostWatcher-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/costwatcher-v0.2.0/CostWatcher-v0.2.0-setup.exe) |
+| **032 RunbookRehearsal** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/runbookrehearsal-v0.2.0/RunbookRehearsal-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/runbookrehearsal-v0.2.0/RunbookRehearsal_0.2.0_x64-setup.exe) |
+| **033 HandoffDesk** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/handoffdesk-v0.2.0/HandoffDesk-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/handoffdesk-v0.2.0/HandoffDesk_0.2.0_x64-setup.exe) |
+| **034 CostWatcher** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/costwatcher-v0.2.0/CostWatcher-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/costwatcher-v0.2.0/CostWatcher_0.2.0_x64-setup.exe) |
 
 Installers are unsigned (free-only), so Windows SmartScreen / Android
 "unknown apps" warnings are expected — *More info → Run anyway* /
