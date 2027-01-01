@@ -55,3 +55,9 @@ footer{color:var(--muted);text-align:center;padding:26px 0 4px;font-size:13px}
 @media(max-width:1100px){.lanes{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:640px){.lanes{grid-template-columns:1fr}header{flex-direction:column;align-items:flex-start}.gate-icon{font-size:34px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.signoff{color:var(--muted);font-size:13px;margin:8px 0 4px}
+.drift{color:#ffb3b3;background:#3a1414;border:1px solid var(--block);border-radius:8px;padding:8px 10px;font-size:13px}
+.card .row{margin-top:8px;align-items:center}
+.card .row input{flex:1;min-width:0;padding:8px}
+.card .row button{padding:8px 12px}
+.unknown-class{color:#ffe1a3}

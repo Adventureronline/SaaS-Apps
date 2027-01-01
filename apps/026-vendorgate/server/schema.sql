@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS assessments(
   exit_plan TEXT NOT NULL CHECK(exit_plan IN ('yes','no','unknown')),
   human_review TEXT NOT NULL CHECK(human_review IN ('yes','no','unknown')),
   criticality TEXT NOT NULL CHECK(criticality IN ('low','medium','high')),
-  evidence_url TEXT, verdict TEXT NOT NULL);
+  evidence_url TEXT, verdict TEXT NOT NULL,
+  assessed_by TEXT, signoff_date TEXT, signoff_verdict TEXT);  -- frozen sign-off snapshot
 CREATE INDEX IF NOT EXISTS idx_assessments_verdict ON assessments(verdict);
 -- Verdicts are computed by app/main.py evaluate() mirroring the app:
 -- BLOCK > INSUFFICIENT EVIDENCE > APPROVE WITH CONDITIONS > APPROVE.

@@ -12,4 +12,16 @@ def init():
         id TEXT PRIMARY KEY,name TEXT NOT NULL,type TEXT NOT NULL,owner TEXT NOT NULL DEFAULT '',
         system TEXT NOT NULL DEFAULT 'unknown',env TEXT NOT NULL DEFAULT 'unknown',scope TEXT NOT NULL DEFAULT '',
         created TEXT NOT NULL DEFAULT '',expiry TEXT NOT NULL DEFAULT '',last_used TEXT NOT NULL DEFAULT '',
-        shared INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'active')""")
+        shared INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'active',
+        sample INTEGER NOT NULL DEFAULT 0,source TEXT NOT NULL DEFAULT 'manual',
+        imported_at TEXT NOT NULL DEFAULT '')""")
+        # migrate pre-0.2 databases in place
+        for col, ddl in (("sample", "INTEGER NOT NULL DEFAULT 0"),
+                         ("source", "TEXT NOT NULL DEFAULT 'manual'"),
+                         ("imported_at", "TEXT NOT NULL DEFAULT ''")):
+            try:
+                c.execute(f"ALTER TABLE credentials ADD COLUMN {col} {ddl}")
+            except Exception:
+                pass
+        try: c.commit()
+        except Exception: pass

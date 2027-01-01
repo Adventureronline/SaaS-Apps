@@ -40,3 +40,13 @@ textarea{width:100%;background:#052227;color:var(--ink);border:1px solid #1b6b72
 footer{color:var(--muted);text-align:center;margin-top:24px;font-size:13px}
 @media(max-width:560px){.head-actions{margin-left:0}.cards{grid-template-columns:1fr}header h1{font-size:25px}}
 @media(prefers-reduced-motion:reduce){.flow,.card{animation:none;transition:none}}
+.running{--c:var(--sky)}
+.prov{margin:12px 0 0;background:var(--panel);border:1px solid #155e63;color:var(--muted);border-radius:12px;padding:10px 14px;font-size:13px;word-break:break-all}
+.prov a,.runrow a{color:var(--teal)}
+.unknown-banner{margin:12px 0 0;background:#1e293b;border:1px solid var(--grey);color:#e2e8f0;border-radius:12px;padding:10px 14px}
+.repo-input{background:#052227;color:var(--ink);border:1px solid #1b6b72;border-radius:10px;padding:9px;font:inherit;min-width:min(320px,100%)}
+.card-actions button{padding:6px 10px;font-size:13px}
+.editform{margin-top:10px}
+.runlist{margin-top:10px;color:var(--muted);font-size:13px}
+.runrow{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.runrow button{padding:3px 8px;font-size:12px}
