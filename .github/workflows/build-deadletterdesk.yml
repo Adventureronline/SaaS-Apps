@@ -1,4 +1,4 @@
-name: Build DeadLetterDesk
+name: Build DeadLetterDesk v0.3.0
 
 on:
   workflow_dispatch:
