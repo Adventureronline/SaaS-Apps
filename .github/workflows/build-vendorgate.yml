@@ -1,0 +1,115 @@
+name: Build VendorGate (Android + Windows)
+
+on:
+  push:
+    tags:
+      - "vendorgate-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  APP_DIR: apps/026-vendorgate
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/026-vendorgate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/026-vendorgate/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Generate icons
+        run: npm run icons
+      - name: Typecheck + tests + web build
+        run: |
+          npm test
+          npm run build
+      - name: Add Android platform
+        run: npx cap add android
+      - name: Sync Capacitor
+        run: npx cap sync android
+      - name: Build debug APK
+        working-directory: apps/026-vendorgate/android
+        run: ./gradlew assembleDebug --stacktrace
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk VendorGate-v0.1.0-debug.apk
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vendorgate-android-apk
+          path: apps/026-vendorgate/VendorGate-v0.1.0-debug.apk
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: VendorGate v0.1.0
+          body: |
+            VendorGate v0.1.0.
+
+            Downloads:
+            - Android: `VendorGate-v0.1.0-debug.apk` (debug-signed; enable "Install unknown apps")
+            - Windows: `VendorGate_0.1.0_x64-setup.exe` (NSIS) or `VendorGate_0.1.0_x64_en-US.msi`
+
+            Note: the Windows installer is unsigned, so SmartScreen may warn — choose "More info" → "Run anyway".
+          files: apps/026-vendorgate/VendorGate-v0.1.0-debug.apk
+          fail_on_unmatched_files: true
+
+  windows:
+    name: Windows EXE + MSI
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/026-vendorgate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/026-vendorgate/package-lock.json
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/026-vendorgate/src-tauri
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Generate icons
+        run: npm run icons
+      - name: Typecheck + tests
+        run: |
+          npm test
+      - name: Build Tauri app (EXE + MSI)
+        run: npx tauri build
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vendorgate-windows
+          path: |
+            apps/026-vendorgate/src-tauri/target/release/bundle/nsis/*.exe
+            apps/026-vendorgate/src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: VendorGate v0.1.0
+          files: |
+            apps/026-vendorgate/src-tauri/target/release/bundle/nsis/*.exe
+            apps/026-vendorgate/src-tauri/target/release/bundle/msi/*.msi
+          fail_on_unmatched_files: true
