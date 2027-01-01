@@ -1,4 +1,4 @@
-name: build-integrationpulse
+name: build-integrationpulse v0.3.0
 
 on:
   push:
