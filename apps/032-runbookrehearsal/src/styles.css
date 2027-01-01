@@ -57,3 +57,8 @@ text-shadow:0 0 22px #ffd16677;margin:10px 0}
 footer{text-align:center;color:var(--mut);margin-top:34px;font-size:14px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:560px){.timer{font-size:32px}.bar select{min-width:0;flex:1}}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.chip{background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:2px 6px 2px 12px;font-size:14px}
+.chip.bad{border-color:var(--fail);color:var(--fail)}
+.chip button{padding:0 6px;border:none;background:none}
+.body{background:#12081c;border:1px solid var(--line);border-radius:10px;padding:10px 12px;white-space:pre-wrap;word-break:break-word;font-size:14px;color:var(--spot)}

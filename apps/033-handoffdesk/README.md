@@ -12,20 +12,45 @@ offline on Windows PC + Android.
 ## What it does
 
 - **Shift log** — incidents/alerts, watch items, silences (mutes) with
-  expiry, deploys/changes, follow-ups. Import CSV/JSON with
-  PagerDuty/Opsgenie-style columns recognised (`incident_id`, `summary`,
-  `urgency`, `assigned_to`, `html_url`…); bad rows are skipped and counted.
-  Manual add + edit-in-place + delete.
-- **Auto-draft handoff** — unresolved incidents (severity-ordered), silences
-  expiring <24h, follow-ups due, risky changes, watch items. Copy or
-  download as Markdown (escaped; links http/https only).
+  expiry, deploys/changes (incl. scheduled), follow-ups. Import
+  CSV/TSV/JSON/NDJSON incl. real nested **PagerDuty** (assignments, service,
+  priority), **Opsgenie** (responders, acknowledged, snoozedUntil, P1–P5)
+  and **incident.io** shapes; envelopes `{incident:{…}}`/`{data:{…}}`, BOM,
+  spaced headers, epoch/Slack timestamps and timezone offsets handled.
+  **Urgency is not severity** — no priority/severity means severity stays
+  unknown and flagged. Terminal states (cancelled/declined/merged/
+  retracted/suppressed/completed…) map to closed. Import shows a
+  **preview merge diff** before applying, with **undo**; no-ID rows dedupe
+  via stable content hash (same file twice adds 0), partial re-imports
+  preserve local fields, and an older `updated_at` export never overwrites
+  or reopens. Manual add + edit-in-place (exact start time/notes/source
+  preserved) + delete, quick actions (ack/resolve/reopen/snooze/assign),
+  search + kind/status/severity filters.
+- **Statuspage** — fetch a public page's summary/incidents/maintenances
+  (HTTPS only; private/credential URLs rejected; failure = unknown,
+  nothing imported; provenance with checked-at).
+- **Auto-draft handoff** — shift narrative fields, changes since the last
+  accepted handoff, unresolved incidents (severity-ordered, with status/
+  age/due/notes/mitigation), silences/snoozes expiring/expired/unknown-expiry
+  (labelled separately), follow-ups due vs unknown-due (unknown is never
+  listed as due), scheduled + risky changes, watch items, resolved during
+  shift. Copy (clipboard failure reported honestly) or download as
+  Markdown (escaped; links http/https only, credential URLs rejected).
 - **Completeness check** — open SEV1/SEV2 without next action or owner =
-  critical gap; unknown severity/status flagged (never guessed); stale
-  open >7 days; expired silences; overdue follow-ups.
-- **Sign-off** — outgoing → incoming with timestamp and the exact open-item
-  list signed over; handoff history kept.
-- **Rotation** — who's on call now, countdown to handoff, `.ics` export
-  with 30-minute alarm.
+  critical gap; SEV3/SEV4 gaps warned; SEV1/SEV2 impact/mitigation/
+  escalation/runbook/next-update checked (overdue promised update =
+  critical); unknown severity/status flagged (never guessed); stale open
+  >7 days; expired/unknown-expiry silences; overdue follow-ups; scheduled
+  changes in the handoff window; items carried across 2+ handoffs.
+- **Sign-off** — outgoing → incoming (must differ) creates a **pending**
+  handoff with an immutable snapshot of open items; critical gaps require
+  a recorded override reason. Receiver accepts or declines; accepted
+  unresolved items **carry forward** across shifts with age and carry
+  count until closed.
+- **Rotation** — primary/secondary, who's on call now, countdown,
+  overlap/gap/no-secondary warnings, `.ics` export (UTC, line-folded,
+  sample shifts never exported) and bounded `.ics` import (recurrence
+  capped).
 - **Backup** — export/restore JSON round-trip (hostile fields sanitised,
   secret-shaped strings redacted).
 
@@ -49,11 +74,11 @@ cd server && pip install -r requirements-dev.txt && pytest
 
 ## Download
 
-Release `handoffdesk-v0.1.0`:
-- Android: `HandoffDesk-v0.1.0-debug.apk` (debug-signed; enable
+Release `handoffdesk-v0.2.0`:
+- Android: `HandoffDesk-v0.2.0-debug.apk` (debug-signed; enable
   "Install unknown apps")
-- Windows: `HandoffDesk_0.1.0_x64-setup.exe` or
-  `HandoffDesk_0.1.0_x64_en-US.msi`
+- Windows: `HandoffDesk_0.2.0_x64-setup.exe` or
+  `HandoffDesk_0.2.0_x64_en-US.msi`
 
 Installers are unsigned (free-only), so SmartScreen may warn —
 *More info → Run anyway*.
@@ -62,6 +87,9 @@ Installers are unsigned (free-only), so SmartScreen may warn —
 
 - Import is file/paste based — no live PagerDuty/Opsgenie API sync (that
   needs your account token; export from your tool and import here).
+  Statuspage fetch is public-summary only and subject to browser CORS;
+  a failed fetch reports unknown rather than guessing.
 - Completeness checks structure, not truth: a wrong next action still
   passes. The sign-off is a local record, not a cryptographic signature.
-- Rotation is manual entry; no calendar sync beyond `.ics` export.
+- Rotation is manual/`.ics` entry; floating `.ics` times are read as UTC
+  (TZID zones are not converted), recurrence expansion is bounded.

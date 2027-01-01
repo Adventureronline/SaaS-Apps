@@ -17,3 +17,14 @@ def init():
         steps INTEGER NOT NULL, readiness INTEGER, pass INTEGER NOT NULL,
         fail INTEGER NOT NULL, blocked INTEGER NOT NULL)""")
         c.commit()
+
+
+def placeholder():
+    return "%s" if DATABASE_URL.startswith("postgres") else "?"
+
+def insert_log(steps, readiness, passed, failed, blocked):
+    ph = placeholder()
+    with conn() as c:
+        c.execute(f"INSERT INTO drill_log(steps,readiness,pass,fail,blocked) VALUES ({ph},{ph},{ph},{ph},{ph})",
+                  (steps, readiness, passed, failed, blocked))
+        c.commit()

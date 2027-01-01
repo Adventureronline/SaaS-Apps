@@ -1,6 +1,6 @@
 # RunbookRehearsal server
 
-Python FastAPI companion mirroring the app's deterministic gap/drill scoring, **v0.1.0**.
+Python FastAPI companion mirroring the app's deterministic gap/drill scoring, **v0.2.0**.
 Rehearsal only; counts only are logged, runbook contents/secrets never stored.
 Payloads with key fields are rejected (422).
 

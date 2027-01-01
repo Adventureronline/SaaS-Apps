@@ -31,3 +31,7 @@ textarea{width:100%}button,.file{cursor:pointer;background:var(--panel2)}button:
 .sampleRow{opacity:.55}footer{color:var(--dim);text-align:center;margin-top:24px}
 @media(max-width:640px){h1{font-size:1.6rem}.tower{width:58px;height:58px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+select{background:#0e1d15;color:var(--ink);border:1px solid #2c5540;border-radius:9px;padding:9px 11px;font:inherit}
+.preview{border:1px dashed var(--gold);border-radius:10px;padding:12px;margin-top:12px}
+.bar span.neg{background:linear-gradient(#7ee2a8,#2e7d52)}
+button[aria-pressed="true"]{border-color:var(--gold);color:var(--lamp)}

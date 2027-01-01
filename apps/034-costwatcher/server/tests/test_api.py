@@ -41,3 +41,40 @@ def test_no_data_projection_unknown_not_zero():
     r = c.post("/analyze", json={"entries": [entry(20, 50)], "today": "2027-01-10"})
     p = r.json()["projections"][0]
     assert p["projected"] is None and p["futureDated"] == 1
+
+def test_full_precision_and_future_excluded():
+    entries = [entry(5, 0.004, quantity=1), entry(20, 999)]
+    r = c.post("/analyze", json={"entries": entries, "today": "2027-01-10"})
+    body = r.json()
+    assert body["totalsByCurrency"] == {"USD": 0.004}
+    assert body["futureDated"] == 1
+
+def test_secret_value_and_nan_rejected():
+    r = c.post("/analyze", json={"entries": [entry(1, 5, owner="sk-abcdefghijklmnop")], "today": "2027-01-10"})
+    assert r.status_code == 422
+    r = c.post("/analyze", content='{"entries":[{"date":"2027-01-01","provider":"AWS","service":"EC2","cost":NaN}],"today":"2027-01-10"}',
+               headers={"content-type": "application/json"})
+    assert r.status_code == 422
+
+def test_budget_unknown_no_data_and_mismatch():
+    b = {"provider": "AWS", "service": "", "monthlyLimit": 200, "currency": "USD", "alertPct": 80}
+    r = c.post("/analyze", json={"entries": [], "today": "2027-01-10", "budgets": [b]})
+    assert r.json()["budgets"][0]["status"] == "unknown"
+    r = c.post("/analyze", json={"entries": [entry(5, 10, currency="EUR")], "today": "2027-01-10", "budgets": [b]})
+    assert r.json()["budgets"][0]["currencyMismatch"] == ["EUR"]
+
+def test_monthly_row_not_run_rated_and_stale_unknown():
+    r = c.post("/analyze", json={"entries": [entry(1, 310, granularity="month")], "today": "2027-01-10"})
+    assert r.json()["projections"][0]["projected"] == 310
+    r = c.post("/analyze", json={"entries": [entry(d, 10) for d in range(1, 6)], "today": "2027-01-20"})
+    p = r.json()["projections"][0]
+    assert p["stale"] is True and p["projected"] is None and p["coveredDays"] == 5
+
+def test_drop_to_zero_and_credit_baseline():
+    entries = [entry(d, 10) for d in range(1, 11)]
+    r = c.post("/analyze", json={"entries": entries, "today": "2027-01-14"})
+    assert [a["kind"] for a in r.json()["anomalies"]] == ["drop-to-zero"]
+    entries = entries + [entry(5, -50, chargeType="credit"), entry(11, 35)]
+    r = c.post("/analyze", json={"entries": entries, "today": "2027-01-12"})
+    spike = [a for a in r.json()["anomalies"] if a["date"] == "2027-01-11"][0]
+    assert spike["baselineMedian"] == 10 and spike["ratio"] == 3.5

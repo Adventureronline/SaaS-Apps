@@ -1,7 +1,7 @@
 # HandoffDesk server
 
 Python FastAPI companion mirroring the app's handoff completeness + draft
-logic, **v0.1.0**. Zero LLM calls, no API-key handling server-side
+logic, **v0.2.0**. Zero LLM calls, no API-key handling server-side
 (payloads with extra/key fields are rejected).
 
 Mirrored rules: open sev1/sev2 without next action or owner = critical flag;
