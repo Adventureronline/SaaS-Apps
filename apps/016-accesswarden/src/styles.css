@@ -71,3 +71,7 @@ footer{color:#818cf8;margin:28px 0;font-size:14px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media print{nav,.toolbar,.samplebar,button{display:none!important}body{background:#fff;color:#111}.card,.finding,.grant{background:#fff;border-color:#999}}
+.badge.unknown{border-color:#94a3b8;color:#cbd5e1;border-style:dashed}
+.badge.exception{border-color:#34d399;color:#6ee7b7}
+.editform{flex-basis:100%;background:#14112e;border:1px solid #4338ca;border-radius:10px;padding:12px}
+.editform label{display:flex;flex-direction:column;gap:2px;font-size:13px;color:#a5b4fc}

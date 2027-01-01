@@ -1,5 +1,5 @@
 # SpendScope server (Python companion)
-FastAPI + PostgreSQL (SQLite fallback) + Docker. Mirrors portfolio-intelligence logic server-side: per-seat overlap ceilings, vendor concentration (HHI), renewal radar, 12-month cash forecast, duplicate/notice-passed/no-owner findings, FX conversion with unknown currencies excluded (never guessed) and default rates labelled SAMPLE RATES until caller supplies eur/gbp/inr.
+FastAPI + PostgreSQL (SQLite fallback) + Docker. v0.3.0. Mirrors portfolio-intelligence logic server-side (incl. edit-in-place `PUT /subs/{id}` and prorated final-month forecast): per-seat overlap ceilings, vendor concentration (HHI), renewal radar, 12-month cash forecast, duplicate/notice-passed/no-owner findings, FX conversion with unknown currencies excluded (never guessed) and default rates labelled SAMPLE RATES until caller supplies eur/gbp/inr.
 
 ## Run
 ```bash

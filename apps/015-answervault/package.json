@@ -4,9 +4,10 @@
     "@capacitor/core": "^7.4.0",
     "@capacitor/local-notifications": "^7.0.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "xlsx": "^0.18.5"
   },
-  "description": "QuestDesk \u2014 security questionnaire automation from an approved answer bank. Local-first Windows + Android, Python FastAPI companion.",
+  "description": "QuestDesk — security questionnaire automation from an approved answer bank. Local-first Windows + Android, Python FastAPI companion.",
   "devDependencies": {
     "@capacitor/cli": "^7.4.0",
     "@resvg/resvg-js": "^2.6.2",
@@ -30,5 +31,5 @@
     "test": "vitest run"
   },
   "type": "module",
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

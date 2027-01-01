@@ -4,7 +4,7 @@ from datetime import date
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from .db import DB
-app=FastAPI(title="SpendScope API",version="0.2.0"); db=DB()
+app=FastAPI(title="SpendScope API",version="0.3.0"); db=DB()
 class Sub(BaseModel):
     tool:str; vendor:str=""; category:str="Other"; owner:str=""; department:str=""
     amount:float; currency:str="USD"; cycle:str="monthly"; seats:int=0
@@ -33,6 +33,19 @@ def create(s:Sub):
     return {"id":i,**s.model_dump()}
 @app.get("/subs")
 def subs(): return db.all("SELECT * FROM subs ORDER BY category,tool")
+@app.put("/subs/{sub_id}")
+def update(sub_id:str,s:Sub):
+    if not db.one("SELECT id FROM subs WHERE id=?",(sub_id,)): raise HTTPException(404,"sub not found")
+    if s.cycle not in ("monthly","quarterly","annual"): raise HTTPException(422,"cycle must be monthly/quarterly/annual")
+    if s.amount<=0: raise HTTPException(422,"amount must be > 0")
+    if s.seats<0 or s.notice_days<0: raise HTTPException(422,"seats and notice_days must be >= 0")
+    if len(s.currency)!=3 or not s.currency.isalpha(): raise HTTPException(422,"currency must be a 3-letter code")
+    if s.renewal and not parse_date(s.renewal): raise HTTPException(422,"renewal must be YYYY-MM-DD")
+    if s.contract_end and not parse_date(s.contract_end): raise HTTPException(422,"contract_end must be YYYY-MM-DD")
+    db.q("UPDATE subs SET tool=?,vendor=?,category=?,owner=?,department=?,amount=?,currency=?,cycle=?,seats=?,renewal=?,notice_days=?,contract_end=?,auto_renew=?,criticality=? WHERE id=?",
+        (s.tool,s.vendor or s.tool,s.category,s.owner,s.department,s.amount,s.currency.upper(),s.cycle,s.seats,
+         s.renewal or str(date.today()),s.notice_days,s.contract_end,int(s.auto_renew),s.criticality,sub_id))
+    return {"id":sub_id,**s.model_dump()}
 @app.delete("/subs/{sub_id}")
 def delete(sub_id:str):
     if not db.one("SELECT id FROM subs WHERE id=?",(sub_id,)): raise HTTPException(404,"sub not found")
@@ -107,7 +120,10 @@ def intelligence(home:str="USD",eur:float|None=None,gbp:float|None=None,inr:floa
         for s,m in rows:
             if s["cycle"]=="monthly":
                 end=None if s["auto_renew"] else (parse_date(s["contract_end"]) or parse_date(s["renewal"]))
-                if not end or end>=first: cash+=m
+                if not end: cash+=m
+                elif end>=first:
+                    # Partial final month prorated by active days, never billed full.
+                    cash+=m*(end.day/month_end.day) if end<=month_end else m
                 continue
             if not s["auto_renew"]: continue
             ren=parse_date(s["renewal"])

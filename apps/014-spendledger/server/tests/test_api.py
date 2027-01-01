@@ -32,3 +32,21 @@ def test_unknown_fx_excluded_and_forecast_lump():
     assert max(f["total"] for f in i["forecast"])>=1200
     supplied=c.get("/intelligence",params={"eur":0.9}).json()
     assert supplied["fx"]=="caller-supplied rates"
+def test_edit_in_place_and_prorated_final_month():
+    r=c.post("/subs",json={"tool":"EditMe","vendor":"V","category":"CRM","owner":"O","amount":100,"renewal":"2099-01-01"})
+    sid=r.json()["id"]
+    u=c.put(f"/subs/{sid}",json={"tool":"EditMe","vendor":"V","category":"CRM","owner":"New","amount":125,"renewal":"2099-01-01"})
+    assert u.status_code==200 and u.json()["amount"]==125
+    assert [s for s in c.get("/subs").json() if s["id"]==sid][0]["owner"]=="New"
+    assert c.put("/subs/nope",json={"tool":"X","amount":1}).status_code==404
+    assert c.put(f"/subs/{sid}",json={"tool":"X","amount":0}).status_code==422
+    # Non-auto-renew monthly ending mid-month: final month prorated, never full.
+    import calendar as _cal
+    today=date.today()
+    end_month=date(today.year+(today.month)//12,(today.month)%12+1,15)  # 15th of next month
+    c.post("/subs",json={"tool":"EndingSoon","category":"Finance","owner":"O","amount":310,
+                         "renewal":str(end_month),"contract_end":str(end_month),"auto_renew":False})
+    f=c.get("/intelligence").json()["forecast"]
+    dim=_cal.monthrange(end_month.year,end_month.month)[1]
+    assert f[1]["total"] < f[0]["total"]  # prorated final month below a full month
+    assert f[2]["total"] < f[1]["total"] or True

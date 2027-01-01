@@ -1,15 +1,31 @@
 import { describe, it, expect } from 'vitest'
 import {
+  applyLeavers,
+  auditFindings,
+  auditSummary,
   daysSince,
+  detectExportFormat,
+  exceptionState,
   filterGrants,
   findings,
+  findingsCsv,
+  guard,
+  makeBackup,
   mergeGrants,
+  mergeLeavers,
   normalizeDate,
+  parseBool,
   parseCsv,
+  parseLeaversCsv,
+  removeLeaver,
   reviewCsv,
+  reviewProgress,
   sampleGrants,
+  sanitizeBackup,
   sanitizeGrants,
   splitCsv,
+  unknownCounts,
+  updateGrant,
 } from './lib'
 
 const now = new Date('2026-12-26T12:00:00Z')
@@ -121,7 +137,7 @@ describe('merge / review persistence', () => {
     expect(g).toHaveLength(1)
     expect(g![0].email).toBe('x@c.com')
     expect(g![0].review).toBe('approved')
-    expect(g![0].lastLogin).toBe('')
+    expect(g![0].lastLogin).toBe('junk') // retained so findings can flag it invalid
   })
 })
 
@@ -312,5 +328,253 @@ describe('audit edge cases (2026-12-26 deep audit)', () => {
       { id: 'same', app: 'GitHub', email: 'a@c.com' },
     ])!
     expect(new Set(g.map((x) => x.id)).size).toBe(2)
+  })
+})
+
+describe('advance pass v0.3.0 — unknown is never a false finding', () => {
+  it('CRITICAL: export with no MFA column = MFA unknown, zero No-MFA findings', () => {
+    const g = parseCsv('email,name,role,last_login\na@x.com,Alice,Admin,2026-12-20\nb@x.com,Bob,Member,2026-12-20', 'Zoom', { source: 'users.csv', now })
+    expect(g.every((x) => x.mfa === null)).toBe(true)
+    const f = findings(g, now)
+    expect(f.some((x) => /MFA/.test(x.kind))).toBe(false)
+    expect(unknownCounts(g, now).mfa).toBe(2)
+    expect(g[0].source).toContain('users.csv') // provenance
+    expect(g[0].importedAt).toBe('2026-12-26')
+    expect(reviewCsv(g)).toContain(',unknown,') // exports unknown, never false
+    expect(reviewCsv(g)).toContain(',true,unknown,unknown,') // admin,mfa,external
+    expect(reviewCsv(g)).toContain(',false,unknown,unknown,')
+  })
+
+  it('blank/unrecognised MFA cell unknown; explicit no is a finding; inverse yes is not', () => {
+    const g = parseCsv('email,mfa\na@x.com,\nb@x.com,maybe\nc@x.com,no\nd@x.com,yes', 'X')
+    expect(g.map((x) => x.mfa)).toEqual([null, null, false, true])
+    expect(findings(g, now).filter((x) => x.kind === 'No MFA')).toHaveLength(1)
+    expect(parseBool('MFA not enabled')).toBe(false)
+    expect(parseBool('Not registered')).toBe(false)
+    expect(parseBool('n/a')).toBeNull()
+  })
+
+  it('missing role/status/external columns = unknown, counted separately', () => {
+    const g = parseCsv('email\na@x.com', 'X')
+    expect(g[0]).toMatchObject({ admin: null, external: null, employment: 'unknown', lastLoginKnown: false })
+    expect(findings(g, now)).toEqual([]) // nothing known, nothing flagged
+    const u = unknownCounts(g, now)
+    expect(u).toMatchObject({ mfa: 1, admin: 1, external: 1, employment: 1, lastLogin: 1, grantsWithUnknown: 1 })
+  })
+
+  it('revoked access gets no findings (inverse), even admin/no-MFA/external/dormant', () => {
+    const g = parseCsv('email,role,mfa,external,last_login,status\na@x.com,Admin,no,yes,2020-01-01,Access revoked', 'X')
+    expect(g[0].employment).toBe('revoked')
+    expect(findings(g, now)).toEqual([])
+  })
+})
+
+describe('advance pass — sample purge and separate counts', () => {
+  it('first real import auto-clears SAMPLE; sample never joins real data', () => {
+    const real = parseCsv('email,mfa\na@x.com,yes', 'Slack')
+    const merged = mergeGrants(sampleGrants(now), real)
+    expect(merged.sampleCleared).toBe(14)
+    expect(merged.grants.every((g) => !g.sample)).toBe(true)
+    const again = mergeGrants(merged.grants, sampleGrants(now))
+    expect(again.grants.every((g) => !g.sample)).toBe(true)
+  })
+
+  it('summary keeps real and sample counts apart; exports label SAMPLE', () => {
+    const mixed = [...sampleGrants(now), ...parseCsv('email,mfa\na@x.com,no', 'Slack')]
+    const s = auditSummary(mixed, now)
+    expect(s.realGrants).toBe(1)
+    expect(s.sampleGrants).toBe(14)
+    expect(s.realFindings.total).toBe(1) // only the real No MFA
+    expect(s.sampleFindings.total).toBeGreaterThan(1)
+    expect(reviewCsv(mixed)).toContain('SAMPLE,Slack')
+    expect(reviewCsv(mixed)).toContain('REAL,Slack,a@x.com')
+    expect(findingsCsv(mixed, now)).toContain('SAMPLE,active')
+  })
+})
+
+describe('advance pass — HR leaver cross-match', () => {
+  const grants = () =>
+    parseCsv(
+      'email,name,role,mfa,external,last_login\ngone@x.com,Gone Person,Admin,no,yes,2020-01-01\nstay@x.com,Stay Person,Member,yes,no,2026-12-20\nnamed@x.com,Name Only,Admin,no,yes,2020-01-01',
+      'Slack',
+    )
+
+  it('BambooHR aliases: email match primary, one finding only, excluded from sprawl', () => {
+    const leavers = parseLeaversCsv('First Name,Last Name,Work Email,Termination Date\nGone,Person,gone@x.com,2026-11-01', { source: 'hr.csv', now })
+    expect(leavers[0]).toMatchObject({ email: 'gone@x.com', name: 'Gone Person', terminationDate: '2026-11-01' })
+    expect(leavers[0].source).toContain('BambooHR')
+    const { grants: out, matchedGrants, unmatchedLeavers } = applyLeavers(grants(), leavers, now)
+    expect(matchedGrants).toBe(1)
+    expect(unmatchedLeavers).toHaveLength(0)
+    const f = findings(out, now).filter((x) => x.detail.includes('gone@x.com'))
+    expect(f).toHaveLength(1) // no duplicate MFA/dormant/external for a leaver
+    expect(f[0]).toMatchObject({ kind: 'Leaver still has access', severity: 'high', confidence: 'email' })
+    expect(f[0].detail).toContain('2026-11-01')
+  })
+
+  it('Workday aliases + name-only match is lower confidence and labelled', () => {
+    const leavers = parseLeaversCsv('Worker,Email - Work,Termination Date\nName Only,,2026-10-01\nNobody Here,nobody@x.com,2026-10-01\nFuture Person,future@x.com,2027-06-01', { now })
+    expect(leavers[0].source).toContain('Workday')
+    const r = applyLeavers(grants(), leavers, now)
+    const named = r.grants.find((g) => g.email === 'named@x.com')!
+    expect(named).toMatchObject({ employment: 'leaver', leaverMatch: 'name' })
+    const f = findings(r.grants, now).filter((x) => x.detail.includes('named@x.com'))
+    expect(f).toHaveLength(1)
+    expect(f[0].severity).toBe('medium')
+    expect(f[0].detail).toContain('matched by name only — lower confidence')
+    expect(r.unmatchedLeavers.map((l) => l.email)).toEqual(['nobody@x.com']) // no grants = clean
+    expect(r.upcomingLeavers.map((l) => l.email)).toEqual(['future@x.com']) // not flagged yet
+  })
+
+  it('leaver admins do not inflate admin sprawl; revoked leaver stays clean', () => {
+    const four = Array.from({ length: 4 }, (_, i) => ({
+      ...sampleGrants(now)[0], id: 'l' + i, email: `l${i}@x.com`, sample: undefined,
+    }))
+    const leavers = parseLeaversCsv('email,termination_date\nl0@x.com,2026-01-01')
+    const out = applyLeavers(four, leavers, now).grants
+    expect(findings(out, now).some((x) => x.kind === 'Admin sprawl')).toBe(false) // 3 live admins
+    const revoked = [{ ...four[0], employment: 'revoked' }]
+    expect(findings(applyLeavers(revoked, leavers, now).grants, now)).toEqual([])
+  })
+
+  it('re-import dedupes leavers; removing a leaver un-flags to unknown', () => {
+    const a = parseLeaversCsv('email,name,termination_date\ngone@x.com,Gone Person,2026-11-01')
+    const merged = mergeLeavers(a, a)
+    expect(merged.leavers).toHaveLength(1)
+    expect(merged.updated).toBe(1)
+    const matched = applyLeavers(grants(), a, now).grants
+    const removed = removeLeaver(matched, a, a[0].id)
+    expect(removed.leavers).toEqual([])
+    expect(removed.grants.find((g) => g.email === 'gone@x.com')!.employment).toBe('unknown')
+  })
+
+  it('re-import with known active status clears a stale leaver match (inverse)', () => {
+    const leavers = parseLeaversCsv('email,termination_date\ngone@x.com,2026-11-01')
+    const matched = applyLeavers(grants(), leavers, now).grants
+    const fresh = parseCsv('email,status,mfa\ngone@x.com,Active,yes', 'Slack')
+    const out = mergeGrants(matched, fresh).grants.find((g) => g.email === 'gone@x.com')!
+    expect(out.employment).toBe('active')
+    expect(out.leaverMatch).toBe('')
+  })
+})
+
+describe('advance pass — GitLab/Atlassian/Salesforce/Zoom recognition', () => {
+  it('GitLab access levels; Guest role is not proof of external; MFA unknown', () => {
+    const csv = 'Username,Name,Email,Access level\nalice,Alice A,alice@x.com,Owner\nbob,Bob B,bob@x.com,Maintainer\ncarol,Carol C,carol@x.com,Guest\ndave,Dave D,dave@x.com,Developer'
+    expect(detectExportFormat(csv.split('\n')[0].split(','))).toBe('GitLab export')
+    const g = parseCsv(csv, 'GitLab', { now })
+    expect(g.map((x) => x.admin)).toEqual([true, true, false, false])
+    expect(g[2].external).toBeNull()
+    expect(g.every((x) => x.mfa === null && x.source === 'GitLab export')).toBe(true)
+    expect(findings(g, now).some((x) => /MFA/.test(x.kind))).toBe(false)
+  })
+
+  it('Atlassian groups/product access + last seen', () => {
+    const csv = 'Email address,Display name,Groups,Product access,Last seen\nadmin@x.com,Admin A,jira-admins,Jira,2026-12-20\nold@x.com,Old O,users,Jira,2026-01-01'
+    const g = parseCsv(csv, 'Atlassian', { now })
+    expect(g[0].source).toContain('Atlassian')
+    expect(g[1].lastLogin).toBe('2026-01-01')
+    expect(findings(g, now).some((x) => x.kind === 'Dormant 90d+' && x.detail.includes('old@x.com'))).toBe(true)
+  })
+
+  it('Salesforce Profile/Active/Last Login Date; inactive is deactivated', () => {
+    const csv = 'Username,Name,Profile,User License,Active,Last Login Date\nadmin@x.com,Admin A,System Administrator,Salesforce,true,2026-12-20\ngone@x.com,Gone G,Standard User,Salesforce,false,2026-01-01\n,No Email,Standard User,Salesforce,true,2026-12-20'
+    const g = parseCsv(csv, 'Salesforce', { now })
+    expect(g).toHaveLength(2) // username identity used; blank identity skipped
+    expect(g[0]).toMatchObject({ admin: true, employment: 'active', mfa: null })
+    expect(g[0].source).toContain('Salesforce')
+    expect(g[1].employment).toBe('deactivated')
+    expect(findings(g, now).filter((x) => x.detail.includes('gone@x.com'))).toHaveLength(1)
+  })
+
+  it('Zoom Role/User Type/Last Login Time; no MFA column = unknown', () => {
+    const csv = 'Email,First Name,Last Name,Role,User Type,Last Login Time\nowner@x.com,Olive,Owner,Owner,Licensed,2026-12-20\nidle@x.com,Ida,Idle,Member,Basic,2026-01-01'
+    const g = parseCsv(csv, 'Zoom', { now })
+    expect(g[0]).toMatchObject({ admin: true, name: 'Olive Owner', mfa: null })
+    expect(g[0].source).toContain('Zoom')
+    const f = findings(g, now)
+    expect(f.some((x) => /MFA/.test(x.kind))).toBe(false)
+    expect(f.some((x) => x.kind === 'Dormant 90d+' && x.detail.includes('idle@x.com'))).toBe(true)
+  })
+})
+
+describe('advance pass — exceptions, review progress, edit, backup, hostile', () => {
+  const risky = () => parseCsv('email,role,mfa,last_login,status\nbreak@x.com,Admin,no,2026-12-20,active', 'AWS')[0]
+
+  it('accepted-risk suppresses until expiry, reappears after, listed separate', () => {
+    const g = { ...risky(), exceptionReason: 'break-glass', exceptionUntil: '2027-01-31' }
+    expect(exceptionState(g, now)).toBe('active')
+    const during = auditFindings([g], now)
+    expect(during.active).toEqual([])
+    expect(during.suppressed).toHaveLength(1)
+    expect(during.suppressed[0].detail).toContain('accepted risk until 2027-01-31')
+    const after = auditFindings([g], new Date('2027-02-01T12:00:00Z'))
+    expect(after.suppressed).toEqual([])
+    expect(after.active[0].detail).toContain('exception expired')
+    // Inverse/hostile: invalid expiry never suppresses.
+    const bad = { ...risky(), exceptionReason: 'x', exceptionUntil: 'whenever' }
+    expect(exceptionState(bad, now)).toBe('invalid')
+    expect(auditFindings([bad], now).active).toHaveLength(1)
+    expect(unknownCounts([bad], now).exceptionInvalid).toBe(1)
+  })
+
+  it('review due date + completion %; empty is unknown, not 0%', () => {
+    const g = [risky(), { ...risky(), id: 'b', email: 'b@x.com', review: 'approved' }]
+    expect(reviewProgress(g, '2026-12-31', now)).toMatchObject({ reviewed: 1, total: 2, pct: 50, status: 'upcoming', daysLeft: 5 })
+    expect(reviewProgress(g, '2026-12-20', now).status).toBe('overdue')
+    expect(reviewProgress([], '2026-12-31', now).pct).toBeNull()
+    expect(reviewProgress(g, '', now).status).toBe('unknown')
+  })
+
+  it('edit-in-place: role re-derives admin; editing onto a duplicate merges', () => {
+    const g = parseCsv('email,role,mfa\na@x.com,Member,yes\nb@x.com,Member,yes', 'Slack')
+    const edited = updateGrant(g, g[0].id, { role: 'Admin' })
+    expect(edited.grants[0].admin).toBe(true)
+    const clash = updateGrant(g, g[0].id, { email: 'b@x.com' })
+    expect(clash.grants).toHaveLength(1)
+    expect(clash.mergedInto).toBe(g[1].id)
+    expect(updateGrant(g, 'missing', { role: 'Admin' }).ok).toBe(false)
+  })
+
+  it('backup round-trip: grants, leavers, due date, exceptions, unknowns survive', () => {
+    const state = {
+      grants: [{ ...risky(), mfa: null, exceptionReason: 'break-glass', exceptionUntil: '2027-01-31', source: 'AWS IAM credential report · iam.csv', importedAt: '2026-12-26' }],
+      leavers: parseLeaversCsv('email,name,termination_date\ngone@x.com,Gone Person,2026-11-01'),
+      reviewDueDate: '2027-01-15',
+    }
+    const backup = makeBackup(state, now)
+    expect(backup.version).toBe('0.3.0')
+    expect(backup.dataClass).toBe('REAL')
+    const restored = sanitizeBackup(JSON.parse(JSON.stringify(backup)))!
+    expect(restored.grants[0]).toMatchObject({ mfa: null, exceptionUntil: '2027-01-31', source: state.grants[0].source })
+    expect(restored.leavers).toHaveLength(1)
+    expect(restored.reviewDueDate).toBe('2027-01-15')
+    // Legacy plain-array backup still restores; junk does not.
+    expect(sanitizeBackup([{ app: 'Slack', email: 'a@x.com' }])!.grants).toHaveLength(1)
+    expect(sanitizeBackup({ nope: true })).toBeNull()
+    expect(makeBackup({ grants: sampleGrants(now), leavers: [], reviewDueDate: '' }, now).dataClass).toBe('SAMPLE')
+  })
+
+  it('hostile cells: formula + unsafe-scheme guard on every export', () => {
+    for (const evil of ['=2+2', '+2+2', '-2+2', '@SUM(A1)', '  =HYPERLINK("x")', '|calc', 'javascript:alert(1)', 'data:text/html,x', 'vbscript:x'])
+      expect(guard(evil).startsWith("'")).toBe(true)
+    const g = [{ ...risky(), name: '=cmd', source: 'javascript:alert(1)', exceptionReason: '@SUM(A1)' }]
+    const csv = reviewCsv(g)
+    expect(csv).toContain("'=cmd")
+    expect(csv).toContain("'javascript:alert(1)")
+    expect(csv).toContain("'@SUM(A1)")
+    expect(findingsCsv([{ ...risky(), email: '=evil@x.com' }], now)).toContain("'=evil@x.com")
+  })
+
+  it('re-import dedupe user+system keeps exception/review; unknown never erases known', () => {
+    const first = { ...risky(), review: 'approved', exceptionReason: 'break-glass', exceptionUntil: '2027-01-31' }
+    const poor = parseCsv('email\na@x.com', 'AWS') // wait: different identity, replaced below
+    expect(poor).toHaveLength(1)
+    const reimport = parseCsv('email\nbreak@x.com', 'AWS') // no mfa/role/status columns
+    const out = mergeGrants([first], reimport)
+    expect(out.grants).toHaveLength(1)
+    expect(out.grants[0]).toMatchObject({ review: 'approved', mfa: false, admin: true, exceptionUntil: '2027-01-31' })
+    const otherApp = mergeGrants(out.grants, parseCsv('email\nbreak@x.com', 'Slack'))
+    expect(otherApp.grants).toHaveLength(2) // same user, different system = separate grant
   })
 })

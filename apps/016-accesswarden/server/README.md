@@ -1,3 +1,3 @@
-# AccessWarden server
+# AccessWarden server (v0.3.0)
 Python FastAPI + PostgreSQL (SQLite fallback). `docker compose up --build` → http://localhost:8000/docs
-Endpoints: GET /health · POST/GET /grants (POST upserts by app+identity, keeps review decision; validates employment/review/last_login) · POST /grants/{id}/review · GET /findings (mirrors src/lib.ts findings)
+Endpoints: GET /health (version) · POST/GET /grants (POST upserts by app+identity, keeps review/exception, unknown/null fields never erase known evidence, first real grant clears SAMPLE; admin/mfa/external are tri-state — null = unknown, never a false finding) · POST/GET /leavers (HR leaver cross-match: email primary, exact name lower-confidence, future termination not flagged) · POST /grants/{id}/review · GET /findings (mirrors src/lib.ts auditFindings: leaver primary-only, exceptions suppressed separately until expiry, unknowns counted separately, sample counted apart)

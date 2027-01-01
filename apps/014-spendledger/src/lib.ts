@@ -1,6 +1,8 @@
+export interface PricePoint { date:string; amount:number; source?:string }
 export interface Sub { id:string; tool:string; vendor:string; category:string; owner:string; department:string;
   amount:number; currency:string; cycle:'monthly'|'annual'|'quarterly'; seats:number; renewal:string;
-  noticeDays:number; contractEnd:string; autoRenew:boolean; criticality:'critical'|'important'|'nice'; sample?:boolean }
+  noticeDays:number; contractEnd:string; autoRenew:boolean; criticality:'critical'|'important'|'nice'; sample?:boolean;
+  priceHistory?:PricePoint[]; source?:string }
 export const uid=()=>Math.random().toString(36).slice(2,10);
 export const monthly=(s:Sub)=> s.cycle==='monthly'?s.amount : s.cycle==='annual'?s.amount/12 : s.amount/3;
 export const toHome=(amt:number,cur:string,home:string,rates:Record<string,number>)=>{
@@ -21,13 +23,14 @@ export const relativeDays=(days:number|null)=>days===null?'date invalid':days<0?
 export interface FxStatus { kind:'sample'|'live'|'stale'; label:string; ageDays:number|null }
 /** ECB publishes on business days, so a reference date up to 4 days old can still be the latest.
  *  No fetch yet = built-in SAMPLE rates; older than that, or a failed refresh, = STALE. */
-export function fxStatus(fxDate:string,now=new Date(),refreshFailed=false):FxStatus{
+export function fxStatus(fxDate:string,now=new Date(),refreshFailed=false,checkedAt=''):FxStatus{
+  const checked=checkedAt?` Checked ${checkedAt}.`:'';
   if(!fxDate||!parseDateOnly(fxDate)) return {kind:'sample',ageDays:null,
     label:'SAMPLE RATES — built-in approximations, not live. Fetch live FX before trusting conversions.'};
   const age=-(daysUntil(fxDate,now)??0);
-  if(refreshFailed) return {kind:'stale',ageDays:age,label:`STALE FX — refresh failed; using cached ECB reference from ${fxDate} (${age}d old).`};
-  if(age>4) return {kind:'stale',ageDays:age,label:`STALE FX — ECB reference from ${fxDate} is ${age}d old. Fetch live FX to refresh.`};
-  return {kind:'live',ageDays:age,label:`Live FX — ECB daily reference ${fxDate}${age>0?` (${age}d old, latest business day)`:''}.`}; }
+  if(refreshFailed) return {kind:'stale',ageDays:age,label:`STALE FX — refresh failed; using cached ECB reference from ${fxDate} (${age}d old).${checked}`};
+  if(age>4) return {kind:'stale',ageDays:age,label:`STALE FX — ECB reference from ${fxDate} is ${age}d old. Fetch live FX to refresh.${checked}`};
+  return {kind:'live',ageDays:age,label:`Live FX — Frankfurter / ECB daily reference ${fxDate}${age>0?` (${age}d old, latest business day)`:''}.${checked}`}; }
 export interface Overlap { category:string; tools:string[]; monthly:number; saveIfOne:number;
   keeperMonthly:number; basis:'per-seat'|'priciest' }
 export interface Intel { monthlyHome:number; annualHome:number; unknownFx:string[]; sampleCount:number;
@@ -94,7 +97,12 @@ export function intelligence(subs:Sub[],home='USD',rates:Record<string,number>={
       // stops at contract end (or at the renewal date if no contract end is recorded).
       const end=r.s.autoRenew?null:(parseDateOnly(r.s.contractEnd)||parseDateOnly(r.s.renewal));
       if(r.s.cycle==='monthly'){
-        if(!end||end>=d) total+=r.m;
+        if(!end) total+=r.m;
+        else if(end>=d){
+          // Partial final month is prorated by active days (end day / days in month),
+          // never billed as a full month after a mid-month contract end.
+          const dim=monthEnd.getDate();
+          total+=end<=monthEnd?r.m*(end.getDate()/dim):r.m; }
         continue; }
       if(!r.s.autoRenew) continue;
       const ren=parseDateOnly(r.s.renewal); if(!ren) continue;
@@ -120,6 +128,9 @@ export function intelligence(subs:Sub[],home='USD',rates:Record<string,number>={
     else if(r.days<=30) findings.push(`${r.sub.tool} renews in ${r.days}d (${r.sub.owner||'no owner'})`); }
   if(byVendor[0]&&byVendor[0].share>0.4) findings.push(`Vendor concentration: ${byVendor[0].vendor} is ${Math.round(byVendor[0].share*100)}% of SaaS spend`);
   for(const s of subs) if(!s.owner) findings.push(`${s.tool} has no owner`);
+  for(const s of subs){const pc=priceChange(s);
+    if(pc&&pc.pct>0) findings.push(`Price increase: ${s.tool} rose ${pc.pct.toFixed(1)}% (${s.currency} ${pc.from} → ${pc.to}${pc.date?` on ${pc.date}`:''}) — check renewal terms before it locks in.`);
+    else if(pc&&pc.pct<0) findings.push(`Price decrease: ${s.tool} fell ${Math.abs(pc.pct).toFixed(1)}% (${s.currency} ${pc.from} → ${pc.to}${pc.date?` on ${pc.date}`:''}).`); }
   if(unknownFx.length) findings.push(`No FX rate for ${unknownFx.join(', ')} — excluded from totals, overlaps and forecast, never guessed`);
   return {monthlyHome,annualHome:monthlyHome*12,unknownFx,sampleCount,byCategory,overlaps,byVendor,
     concentration:{topVendor:byVendor[0]?.vendor||'—',topShare:byVendor[0]?.share||0,hhi},renewals,forecast,findings}; }
@@ -149,13 +160,22 @@ export function parseCsv(text:string):Sub[]{const lines=text.trim().split(/\r?\n
       noticeDays:Math.max(0,Math.round(+g('noticedays','notice_days','notice')||30)),
       contractEnd:parseDateOnly(g('contractend','contract_end'))?g('contractend','contract_end'):'',
       autoRenew:!['no','false','0'].includes(g('autorenew','auto_renew').toLowerCase()),
-      criticality:(['critical','important','nice'].includes(g('criticality'))?g('criticality'):'important') as Sub['criticality']};});}
-export const csvSafe=(s:string)=>/^[=+\-@]/.test(s)?"'"+s:s;
+      criticality:(['critical','important','nice'].includes(g('criticality'))?g('criticality'):'important') as Sub['criticality'],
+      sample:['yes','true','1','sample'].includes(g('sample').toLowerCase())||undefined,
+      priceHistory:parsePriceHistory(g('price_history','pricehistory'))};});}
+export function parsePriceHistory(text:string):PricePoint[]|undefined{
+  if(!text) return undefined;
+  const pts=text.split(';').map(part=>{const m=/^(\d{4}-\d{2}-\d{2})?:([0-9]+(?:\.[0-9]+)?)$/.exec(part.trim());
+    return m&&parseFloat(m[2])>0?{date:m[1]||'',amount:parseFloat(m[2])}:null;})
+    .filter((x):x is PricePoint=>x!==null);
+  return pts.length?pts:undefined; }
+export const formatPriceHistory=(h?:PricePoint[])=>h?.length?h.map(p=>`${p.date}:${p.amount}`).join(';'):'';
+export const csvSafe=(s:string)=>/^[\s\u0000-\u001f]*[=+\-@|%]/.test(s)?"'"+s.replace(/^[\s\u0000-\u001f]+/,''):s;
 export const csvField=(s:string)=>{const safe=csvSafe(s); return /[",\n]/.test(safe)?`"${safe.replace(/"/g,'""')}"`:safe;};
-export function exportCsv(subs:Sub[],home:string,rates:Record<string,number>){
-  return ['tool,vendor,category,owner,department,amount,currency,cycle,monthly_home,seats,renewal,notice_days,auto_renew,criticality',
+export function exportCsv(subs:Sub[],home:string,rates:Record<string,number>,fxBasis='fx-basis-unknown'){
+  return ['tool,vendor,category,owner,department,amount,currency,cycle,monthly_home,seats,renewal,notice_days,auto_renew,criticality,sample,fx_basis,price_history',
    ...subs.map(s=>{const m=toHome(monthly(s),s.currency,home,rates);
-     return [s.tool,s.vendor,s.category,s.owner,s.department,s.amount,s.currency,s.cycle,m===null?'unknown-fx':m.toFixed(2),s.seats,s.renewal,s.noticeDays,s.autoRenew,s.criticality]
+     return [s.tool,s.vendor,s.category,s.owner,s.department,s.amount,s.currency,s.cycle,m===null?'unknown-fx':m.toFixed(2),s.seats,s.renewal,s.noticeDays,s.autoRenew,s.criticality,s.sample?'SAMPLE':'no',fxBasis,formatPriceHistory(s.priceHistory)]
        .map(x=>csvField(String(x))).join(',');})].join('\n');}
 /** Sample portfolio with renewal dates RELATIVE to `now`, so the demo never rots into the past.
  *  Amounts are illustrative list-price-style figures, labelled SAMPLE everywhere they appear. */
@@ -170,3 +190,255 @@ export function makeSampleSubs(now=new Date()):Sub[]{
    {id:'s6',tool:'Figma',vendor:'Figma',category:'Design',owner:'Design Lead',department:'Product',amount:675,currency:'EUR',cycle:'monthly',seats:15,renewal:d(25),noticeDays:30,contractEnd:'',autoRenew:true,criticality:'important',sample:true}]; }
 export const sampleSubs:Sub[]=makeSampleSubs();
 export const categories=['Chat','Docs/Wiki','Dev tools','Design','CRM','Finance','HR','Support','Analytics','Security','Project mgmt','Other'];
+
+/* ---------- Advance pass v0.3.0: sample purge, dedupe, edit, price history ---------- */
+/** Exact-identity key for re-import dedupe (same tool/vendor/terms = same record). */
+export const subKey=(s:Sub)=>[norm(s.tool),norm(s.vendor),s.amount,s.currency.toUpperCase(),s.cycle,s.renewal].join('|');
+export interface MergeResult { subs:Sub[]; added:number; duplicates:number; purgedSamples:number }
+/** Merge incoming records: first real data auto-clears SAMPLE rows, re-imports dedupe. */
+export function mergeSubs(existing:Sub[],incoming:Sub[]):MergeResult{
+  const realIncoming=incoming.filter(s=>!s.sample);
+  const purgedSamples=realIncoming.length?existing.filter(s=>s.sample).length:0;
+  const base=realIncoming.length?existing.filter(s=>!s.sample):[...existing];
+  const seen=new Set(base.map(subKey)); let added=0,duplicates=0; const out=[...base];
+  for(const s of incoming){const k=subKey(s);
+    if(seen.has(k)){duplicates++;continue;} seen.add(k); out.unshift(s); added++; }
+  return {subs:out,added,duplicates,purgedSamples}; }
+/** On load, a legacy mixed portfolio (real + sample) drops the samples. */
+export function purgeMixedSamples(subs:Sub[]):Sub[]{
+  return subs.some(s=>!s.sample)?subs.filter(s=>!s.sample):subs; }
+export interface PriceChange { from:number; to:number; pct:number; date:string }
+export function priceChange(s:Sub):PriceChange|null{
+  const h=[...(s.priceHistory||[])].sort((a,b)=>a.date.localeCompare(b.date));
+  if(h.length>=2){const prev=h[h.length-2],last=h[h.length-1];
+    if(prev.amount>0&&last.amount!==prev.amount)
+      return {from:prev.amount,to:last.amount,pct:(last.amount-prev.amount)/prev.amount*100,date:last.date}; }
+  if(h.length===1&&h[0].amount>0&&s.amount!==h[0].amount)
+    return {from:h[0].amount,to:s.amount,pct:(s.amount-h[0].amount)/h[0].amount*100,date:''};
+  return null; }
+/** Edit-in-place. An amount change appends price history (seeding the old amount,
+ *  date unknown, if there was none) so increases are flagged, never silently overwritten. */
+export function updateSub(subs:Sub[],id:string,patch:Partial<Sub>,today=dateOnly(new Date())):Sub[]{
+  return subs.map(s=>{ if(s.id!==id) return s;
+    const next={...s,...patch,id:s.id};
+    if(patch.amount!==undefined&&patch.amount>0&&patch.amount!==s.amount){
+      const h=s.priceHistory?.length?[...s.priceHistory]:[{date:'',amount:s.amount,source:'before edit (date unknown)'}];
+      h.push({date:today,amount:patch.amount,source:'manual edit'});
+      next.priceHistory=h; }
+    return next; }); }
+
+/* ---------- Bank/card statement CSV + recurring-charge detection ---------- */
+export interface StatementTxn { date:string; description:string; merchant:string; amount:number; currency:string }
+export interface StatementParse { txns:StatementTxn[]; skipped:number }
+export interface RecurringProposal { merchant:string; amount:number; currency:string; cycle:'monthly';
+  count:number; firstDate:string; lastDate:string; nextRenewal:string; medianGapDays:number;
+  priceHistory:PricePoint[]; changePct:number; lastChangePct:number; alreadyTracked:boolean }
+const merchantKey=(s:string)=>norm(s).replace(/[^a-z0-9]/g,'');
+export function cleanMerchant(desc:string):string{
+  let m=desc.trim().replace(/\s+/g,' ');
+  m=m.replace(/^(pos|ach debit|ach|recurring( payment)?|debit card purchase|card purchase|visa|mastercard|payment to|direct debit|dd|subscription)\b[\s:*#-]+/i,'');
+  m=m.replace(/\s*\*.*$/,'').replace(/[\s#]*\d{4,}.*$/,'').replace(/[\s.,-]+$/,'').trim();
+  return m||desc.trim(); }
+function parseStatementDate(raw:string,slashOrder:'dmy'|'mdy'):string|null{
+  const t=raw.trim(); if(!t) return null;
+  if(parseDateOnly(t)) return t;
+  let m=/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(t);
+  if(m){const a=+m[1],b=+m[2],y=+m[3];
+    const [d,mo]=slashOrder==='dmy'?[a,b]:[b,a];
+    const iso=`${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+    return parseDateOnly(iso)?iso:null; }
+  const months:Record<string,number>={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+  m=/^(\d{1,2})[ -]([A-Za-z]{3,9})[ -](\d{4})$/.exec(t);
+  if(m&&months[m[2].slice(0,3).toLowerCase()]){
+    const iso=`${m[3]}-${String(months[m[2].slice(0,3).toLowerCase()]).padStart(2,'0')}-${String(+m[1]).padStart(2,'0')}`;
+    return parseDateOnly(iso)?iso:null; }
+  m=/^([A-Za-z]{3,9}) (\d{1,2}),? (\d{4})$/.exec(t);
+  if(m&&months[m[1].slice(0,3).toLowerCase()]){
+    const iso=`${m[3]}-${String(months[m[1].slice(0,3).toLowerCase()]).padStart(2,'0')}-${String(+m[2]).padStart(2,'0')}`;
+    return parseDateOnly(iso)?iso:null; }
+  return null; }
+function parseStatementAmount(raw:string):{value:number;symbolCurrency:string}|null{
+  let t=(raw||'').trim(); if(!t) return null;
+  const symbolCurrency=t.includes('$')?'USD':t.includes('€')?'EUR':t.includes('£')?'GBP':t.includes('₹')?'INR':'';
+  let neg=false;
+  if(/^\(.*\)$/.test(t)){neg=true;t=t.slice(1,-1);}
+  if(/\bcr$/i.test(t)){neg=false;t=t.replace(/\bcr$/i,'');}
+  else if(/\bdr$/i.test(t)){t=t.replace(/\bdr$/i,'');}
+  if(t.trim().endsWith('-')){neg=true;t=t.trim().slice(0,-1);}
+  const n=parseFloat(t.replace(/[$€£₹,\s]/g,'').replace(/^(USD|EUR|GBP|INR)/i,''));
+  if(!isFinite(n)) return null;
+  return {value:neg?-Math.abs(n):n,symbolCurrency}; }
+/** Parse common bank/card statement shapes. Charges only: credits/payments/refunds skipped.
+ *  Sign convention: a debit column is positive-charge; a generic amount column with any
+ *  negatives means negatives are charges; all-positive means a card statement (charges).
+ *  Slash dates: order inferred from the file (a part >12 decides), else DD/MM/YYYY. */
+export function parseStatementCsv(text:string,defaultCurrency='USD'):StatementParse{
+  const lines=text.trim().split(/\r?\n/).filter(l=>l.trim());
+  if(lines.length<2) return {txns:[],skipped:0};
+  const head=splitCsvLine(lines[0]).map(h=>h.toLowerCase().replace(/[^a-z]/g,''));
+  const ix=(...n:string[])=>head.findIndex(h=>n.includes(h));
+  const iDate=ix('date','transactiondate','posteddate','postingdate','valuedate','transdate','bookingdate');
+  const iDesc=ix('description','merchant','payee','name','narrative','details','transactiondescription','particulars','memo');
+  const iDebit=ix('debit','debitamount','withdrawal','amountdebited','charge');
+  const iAmt=iDebit>=0?iDebit:ix('amount','transactionamount','value');
+  const iCredit=ix('credit','creditamount','deposit');
+  const iCur=ix('currency','ccy','curr');
+  const iType=ix('type','drcr','debitcredit','transactiontype');
+  if(iDate<0||iDesc<0||iAmt<0) return {txns:[],skipped:lines.length-1};
+  const rows=lines.slice(1).map(l=>splitCsvLine(l));
+  // Infer slash-date order from any unambiguous row.
+  let slashOrder:'dmy'|'mdy'='dmy';
+  for(const c of rows){const m=/^(\d{1,2})[/-](\d{1,2})[/-]\d{4}$/.exec((c[iDate]||'').trim());
+    if(m&&+m[1]>12){slashOrder='dmy';break;} if(m&&+m[2]>12){slashOrder='mdy';break;} }
+  const parsed=rows.map(c=>{
+    const date=parseStatementDate(c[iDate]||'',slashOrder);
+    const amt=parseStatementAmount(c[iAmt]||'');
+    const credit=iCredit>=0?parseStatementAmount(c[iCredit]||''):null;
+    const type=(iType>=0?c[iType]||'':'').trim().toLowerCase();
+    return {c,date,amt,credit,type}; });
+  const anyNegative=parsed.some(r=>r.amt&&r.amt.value<0);
+  const txns:StatementTxn[]=[]; let skipped=0; const seen=new Set<string>();
+  for(const r of parsed){
+    const desc=(r.c[iDesc]||'').trim();
+    if(!r.date||!desc){skipped++;continue;}
+    let charge:number|null=null;
+    if(r.type==='cr'||r.type==='credit') charge=null;
+    else if(r.type==='dr'||r.type==='debit') charge=r.amt?Math.abs(r.amt.value):null;
+    else if(iDebit>=0) charge=r.amt&&r.amt.value>0?r.amt.value:null;
+    else if(anyNegative) charge=r.amt&&r.amt.value<0?Math.abs(r.amt.value):null;
+    else charge=r.amt&&r.amt.value>0?r.amt.value:null;
+    if(charge===null||charge<=0){skipped++;continue;}
+    const curCol=iCur>=0?(r.c[iCur]||'').trim().toUpperCase():'';
+    const currency=/^[A-Z]{3}$/.test(curCol)?curCol:(r.amt?.symbolCurrency||defaultCurrency.toUpperCase());
+    const merchant=cleanMerchant(desc);
+    const key=`${r.date}|${merchantKey(merchant)}|${charge}|${currency}`;
+    if(seen.has(key)){skipped++;continue;} seen.add(key);
+    txns.push({date:r.date,description:desc,merchant,amount:Math.round(charge*100)/100,currency}); }
+  return {txns,skipped}; }
+/** Recurring = same merchant+currency, >=2 charges, every gap 20–40 days (monthly-ish),
+ *  amounts similar (max/min <= 1.5, so a price rise still proposes and is flagged).
+ *  One-offs and irregular/varying spend are never proposed. User confirms before adding. */
+export function detectRecurring(txns:StatementTxn[],existing:Sub[]=[]):RecurringProposal[]{
+  const seen=new Set<string>(); const uniq=txns.filter(t=>{
+    const k=`${t.date}|${merchantKey(t.merchant)}|${t.amount}|${t.currency}`;
+    if(seen.has(k)) return false; seen.add(k); return true; });
+  const groups=new Map<string,StatementTxn[]>();
+  for(const t of uniq){const k=`${merchantKey(t.merchant)}|${t.currency}`;
+    groups.set(k,[...(groups.get(k)||[]),t]); }
+  const out:RecurringProposal[]=[];
+  for(const g of groups.values()){
+    if(g.length<2) continue;
+    const sorted=[...g].sort((a,b)=>a.date.localeCompare(b.date));
+    const gaps:number[]=[];
+    for(let i=1;i<sorted.length;i++)
+      gaps.push(Math.round((parseDateOnly(sorted[i].date)!.getTime()-parseDateOnly(sorted[i-1].date)!.getTime())/86400000));
+    if(!gaps.every(d=>d>=20&&d<=40)) continue;
+    const amounts=sorted.map(t=>t.amount);
+    if(Math.max(...amounts)/Math.min(...amounts)>1.5) continue;
+    const medianGap=[...gaps].sort((a,b)=>a-b)[Math.floor(gaps.length/2)];
+    const last=sorted[sorted.length-1],first=sorted[0],prev=sorted[sorted.length-2];
+    const next=parseDateOnly(last.date)!; next.setDate(next.getDate()+medianGap);
+    const mk=merchantKey(last.merchant);
+    out.push({merchant:last.merchant,amount:last.amount,currency:last.currency,cycle:'monthly',
+      count:sorted.length,firstDate:first.date,lastDate:last.date,nextRenewal:dateOnly(next),
+      medianGapDays:medianGap,
+      priceHistory:sorted.map(t=>({date:t.date,amount:t.amount,source:'statement'})),
+      changePct:(last.amount-first.amount)/first.amount*100,
+      lastChangePct:(last.amount-prev.amount)/prev.amount*100,
+      alreadyTracked:existing.some(s=>!s.sample&&(merchantKey(s.tool)===mk||merchantKey(s.vendor)===mk))}); }
+  return out.sort((a,b)=>b.count-a.count||b.amount-a.amount); }
+export function proposalToSub(p:RecurringProposal):Sub{
+  return {id:uid(),tool:p.merchant,vendor:p.merchant,category:'Other',owner:'',department:'',
+    amount:p.amount,currency:p.currency,cycle:'monthly',seats:0,renewal:p.nextRenewal,
+    noticeDays:30,contractEnd:'',autoRenew:true,criticality:'important',
+    priceHistory:p.priceHistory,source:'bank/card statement (user-confirmed)'}; }
+
+/* ---------- Renewal / notice-deadline .ics export ---------- */
+export interface IcsEvent { uid:string; date:string; summary:string; description:string }
+export function nextRenewalDate(s:Sub,now=new Date()):string|null{
+  let d=parseDateOnly(s.renewal); if(!d) return null;
+  const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+  if(!s.autoRenew) return d>=today?s.renewal:null;
+  const step=s.cycle==='monthly'?1:s.cycle==='quarterly'?3:12;
+  let guard=0;
+  while(d<today&&guard++<600) d=addMonthsClamped(d,step);
+  return dateOnly(d); }
+export function icsEvents(subs:Sub[],now=new Date()):IcsEvent[]{
+  const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+  const out:IcsEvent[]=[];
+  for(const s of subs){
+    const ren=nextRenewalDate(s,now); if(!ren) continue;
+    const label=s.sample?'[SAMPLE] ':'';
+    out.push({uid:`${s.id}-renewal@spendscope`,date:ren,
+      summary:`${label}${s.tool} ${s.autoRenew?'renews':'expires'} — ${s.currency} ${s.amount} ${s.cycle}`,
+      description:`${label}Vendor ${s.vendor||s.tool}. Category ${s.category}. Owner ${s.owner||'none recorded'}. ${s.autoRenew?'Auto-renews.':'Does not auto-renew.'} Exported from SpendScope.`});
+    if(s.autoRenew&&s.noticeDays>0){
+      const nd=parseDateOnly(ren)!; nd.setDate(nd.getDate()-s.noticeDays);
+      if(nd>=today) out.push({uid:`${s.id}-notice@spendscope`,date:dateOnly(nd),
+        summary:`${label}Notice deadline: cancel ${s.tool} by today to stop ${ren} renewal`,
+        description:`${label}${s.tool} auto-renews ${ren} (${s.currency} ${s.amount} ${s.cycle}); ${s.noticeDays}d notice required. Owner ${s.owner||'none recorded'}.`}); } }
+  return out.sort((a,b)=>a.date.localeCompare(b.date)); }
+const icsEscape=(s:string)=>s.replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r?\n/g,'\\n');
+function icsFold(line:string):string{
+  if(line.length<=73) return line;
+  const parts=[line.slice(0,73)]; let rest=line.slice(73);
+  while(rest.length>72){parts.push(' '+rest.slice(0,72));rest=rest.slice(72);}
+  if(rest) parts.push(' '+rest);
+  return parts.join('\r\n'); }
+export function exportIcs(subs:Sub[],now=new Date()):string{
+  const stamp=now.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');
+  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//SpendScope//Renewals//EN','CALSCALE:GREGORIAN'];
+  for(const e of icsEvents(subs,now)){
+    const d=parseDateOnly(e.date)!; const end=new Date(d); end.setDate(end.getDate()+1);
+    const ymd=(x:Date)=>`${x.getFullYear()}${String(x.getMonth()+1).padStart(2,'0')}${String(x.getDate()).padStart(2,'0')}`;
+    lines.push('BEGIN:VEVENT',`UID:${e.uid}`,`DTSTAMP:${stamp}`,
+      `DTSTART;VALUE=DATE:${ymd(d)}`,`DTEND;VALUE=DATE:${ymd(end)}`,
+      `SUMMARY:${icsEscape(e.summary)}`,`DESCRIPTION:${icsEscape(e.description)}`,'END:VEVENT'); }
+  lines.push('END:VCALENDAR');
+  return lines.map(icsFold).join('\r\n')+'\r\n'; }
+
+/* ---------- Backup export / restore (round-trip, sanitized) ---------- */
+export interface BackupState { subs:Sub[]; home:string; rates:Record<string,number>;
+  fxDate:string; fxCheckedAt:string; fxSource:string }
+export function makeBackup(state:BackupState,now=new Date()){
+  return {app:'spendscope',version:'0.3.0',exportedAt:now.toISOString(),
+    subs:state.subs,home:state.home,rates:state.rates,fxDate:state.fxDate,
+    fxCheckedAt:state.fxCheckedAt,fxSource:state.fxSource}; }
+function sanitizeSub(raw:any):Sub|null{
+  if(!raw||typeof raw!=='object') return null;
+  const str=(v:any)=>typeof v==='string'?v:'';
+  const tool=str(raw.tool).trim(); const amount=Number(raw.amount);
+  if(!tool||!isFinite(amount)||amount<=0) return null;
+  if(!['monthly','quarterly','annual'].includes(raw.cycle)) return null;
+  const history=Array.isArray(raw.priceHistory)?raw.priceHistory
+    .filter((p:any)=>p&&isFinite(Number(p.amount))&&Number(p.amount)>0)
+    .map((p:any)=>({date:parseDateOnly(str(p.date))?str(p.date):'',amount:Number(p.amount),
+      ...(str(p.source)?{source:str(p.source)}:{})})):undefined;
+  // Only known fields survive restore — secrets/URLs/extra fields in a backup never round-trip.
+  return {id:str(raw.id)||uid(),tool,vendor:str(raw.vendor)||tool,
+    category:str(raw.category)||'Other',owner:str(raw.owner),department:str(raw.department),
+    amount,currency:/^[A-Za-z]{3}$/.test(str(raw.currency))?str(raw.currency).toUpperCase():'USD',
+    cycle:raw.cycle,seats:Math.max(0,Math.round(Number(raw.seats)||0)),
+    renewal:str(raw.renewal),noticeDays:Math.max(0,Math.round(Number(raw.noticeDays??30)||0)),
+    contractEnd:str(raw.contractEnd),autoRenew:raw.autoRenew!==false,
+    criticality:['critical','important','nice'].includes(raw.criticality)?raw.criticality:'important',
+    ...(raw.sample?{sample:true}:{}),...(history?.length?{priceHistory:history}:{}),
+    ...(str(raw.source)?{source:str(raw.source)}:{})}; }
+export interface BackupParse extends BackupState { skipped:number; duplicates:number }
+export function parseBackup(text:string):BackupParse{
+  let j:any; try{j=JSON.parse(text);}catch{throw new Error('Backup is not valid JSON.');}
+  if(!j||!Array.isArray(j.subs)) throw new Error('Backup has no subs list — not a SpendScope backup.');
+  const seen=new Set<string>(); const subs:Sub[]=[]; let skipped=0,duplicates=0;
+  for(const raw of j.subs){const s=sanitizeSub(raw);
+    if(!s){skipped++;continue;}
+    const k=subKey(s); if(seen.has(k)){duplicates++;continue;} seen.add(k); subs.push(s); }
+  const rates:Record<string,number>={};
+  if(j.rates&&typeof j.rates==='object')
+    for(const [k,v] of Object.entries(j.rates))
+      if(/^[A-Za-z]{3}$/.test(k)&&isFinite(Number(v))&&Number(v)>0) rates[k.toUpperCase()]=Number(v);
+  if(!rates.USD) rates.USD=1;
+  return {subs,skipped,duplicates,
+    home:/^[A-Za-z]{3}$/.test(j.home||'')?String(j.home).toUpperCase():'USD',
+    rates,fxDate:parseDateOnly(j.fxDate||'')?j.fxDate:'',
+    fxCheckedAt:typeof j.fxCheckedAt==='string'?j.fxCheckedAt:'',
+    fxSource:typeof j.fxSource==='string'?j.fxSource:''}; }
