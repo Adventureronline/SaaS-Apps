@@ -56,6 +56,9 @@ Installers are **not** inside the code folders — they are on each app's
 | **038 OwnerAtlas** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/owneratlas-v0.1.0/OwnerAtlas-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/owneratlas-v0.1.0/OwnerAtlas_0.1.0_x64-setup.exe) |
 | **039 ReadinessDeck** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/readinessdeck-v0.1.0/ReadinessDeck-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/readinessdeck-v0.1.0/ReadinessDeck_0.1.0_x64-setup.exe) |
 | **040 ContractorWatch** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/contractorwatch-v0.1.0/ContractorWatch-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/contractorwatch-v0.1.0/ContractorWatch_0.1.0_x64-setup.exe) |
+| **041 SupplierPapers** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/supplierpapers-v0.1.0/SupplierPapers-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/supplierpapers-v0.1.0/SupplierPapers_0.1.0_x64-setup.exe) |
+| **042 ExpiryVault** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/expiryvault-v0.1.0/ExpiryVault-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/expiryvault-v0.1.0/ExpiryVault_0.1.0_x64-setup.exe) |
+| **043 SLAWatch** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/slawatch-v0.1.0/SLAWatch-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/slawatch-v0.1.0/SLAWatch_0.1.0_x64-setup.exe) |
 
 All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 
@@ -107,6 +110,9 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 038 | N147 | [OwnerAtlas](apps/038-owneratlas/) — Service Ownership Catalog | B | Released v0.1.0, awaiting check |
 | 039 | N178 | [ReadinessDeck](apps/039-readinessdeck/) — Release Readiness Checklist | B | Released v0.1.0, awaiting check |
 | 040 | N160 | [ContractorWatch](apps/040-contractorwatch/) — Contractor Access Expiry Manager | B | Released v0.1.0, awaiting check |
+| 041 | O58 | [SupplierPapers](apps/041-supplierpapers/) — Supplier Document Expiry Manager | B | Released v0.1.0, awaiting check |
+| 042 | O98 | [ExpiryVault](apps/042-expiryvault/) — Document Expiry and Renewal Vault | B | Released v0.1.0, awaiting check |
+| 043 | N150 | [SLAWatch](apps/043-slawatch/) — Internal SLA Monitor | B | Released v0.1.0, awaiting check |
 
 Full order: Tier A (ranks 1–34) easy→difficult inside the tier, then B, C, D.
 
