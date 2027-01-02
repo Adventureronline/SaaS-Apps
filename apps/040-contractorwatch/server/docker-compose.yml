@@ -1,0 +1,15 @@
+# Local dev: ContractorWatch API + PostgreSQL. Change password before non-local use.
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      DATABASE_URL: postgresql://contractorwatch:changeme@postgres:5432/contractorwatch
+    depends_on:
+      postgres: {condition: service_healthy}
+  postgres:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: contractorwatch, POSTGRES_PASSWORD: changeme, POSTGRES_DB: contractorwatch}
+    volumes: [pg-data:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL","pg_isready -U contractorwatch"], interval: 3s, timeout: 3s, retries: 10}
+volumes: {pg-data: {}}
