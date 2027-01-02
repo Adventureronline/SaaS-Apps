@@ -47,15 +47,14 @@ Installers are **not** inside the code folders — they are on each app's
 | **029 ProbeDeck** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/probedeck-v0.2.0/ProbeDeck-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/probedeck-v0.2.0/ProbeDeck_0.2.0_x64-setup.exe) |
 | **030 OutputAutopsy** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/outputautopsy-v0.2.0/OutputAutopsy-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/outputautopsy-v0.2.0/OutputAutopsy_0.2.0_x64-setup.exe) |
 | **031 ScopeWhatIf** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/scopewhatif-v0.2.0/ScopeWhatIf-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/scopewhatif-v0.2.0/ScopeWhatIf_0.2.0_x64-setup.exe) |
-
-All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 | **032 RunbookRehearsal** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/runbookrehearsal-v0.2.0/RunbookRehearsal-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/runbookrehearsal-v0.2.0/RunbookRehearsal_0.2.0_x64-setup.exe) |
 | **033 HandoffDesk** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/handoffdesk-v0.2.0/HandoffDesk-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/handoffdesk-v0.2.0/HandoffDesk_0.2.0_x64-setup.exe) |
 | **034 CostWatcher** v0.2.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/costwatcher-v0.2.0/CostWatcher-v0.2.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/costwatcher-v0.2.0/CostWatcher_0.2.0_x64-setup.exe) |
-
 | **035 RenewalDeck** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewaldeck-v0.1.0/RenewalDeck-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/renewaldeck-v0.1.0/RenewalDeck_0.1.0_x64-setup.exe) |
 | **036 AckDesk** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/ackdesk-v0.1.0/AckDesk-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/ackdesk-v0.1.0/AckDesk_0.1.0_x64-setup.exe) |
 | **037 FlagJanitor** v0.1.0 | [Download APK](https://github.com/Adventureronline/SaaS-Apps/releases/download/flagjanitor-v0.1.0/FlagJanitor-v0.1.0-debug.apk) | [Download installer (.exe)](https://github.com/Adventureronline/SaaS-Apps/releases/download/flagjanitor-v0.1.0/FlagJanitor_0.1.0_x64-setup.exe) |
+
+All releases: https://github.com/Adventureronline/SaaS-Apps/releases
 
 Installers are unsigned (free-only), so Windows SmartScreen / Android
 "unknown apps" warnings are expected — *More info → Run anyway* /
@@ -75,7 +74,6 @@ Installers are unsigned (free-only), so Windows SmartScreen / Android
 | 008 | N134 | [FleetPatch](apps/008-patchledger/) — Patch Compliance Dashboard | A | Released v0.3.0, awaiting check |
 | 009 | O105 | [IntegrationPulse](apps/009-integrationpulse/) — API Integration Health Monitor | A | Released v0.3.0, awaiting check |
 | 010 | N153 | [DeadLetterDesk](apps/010-deadletterdesk/) — Webhook Failure Monitor | A | Released v0.3.0, awaiting check |
-
 | 011 | O33 | [PerimeterMap](apps/011-surfaceledger/) — External Attack Surface Monitor | A | Released v0.3.0, awaiting check |
 | 012 | O31 | [ShieldScore](apps/012-shieldledger/) — SMB Cybersecurity Posture Dashboard | A | Released v0.3.0, awaiting check |
 | 013 | O34 | [VaultVerify](apps/013-vaultverify/) — Backup and Recovery Verification System | A | Released v0.3.0, awaiting check |
