@@ -1,0 +1,115 @@
+name: Build ReadinessDeck (Android + Windows)
+
+on:
+  push:
+    tags:
+      - "readinessdeck-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  APP_DIR: apps/039-readinessdeck
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/039-readinessdeck
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/039-readinessdeck/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Generate icons
+        run: npm run icons
+      - name: Typecheck + tests + web build
+        run: |
+          npm test
+          npm run build
+      - name: Add Android platform
+        run: npx cap add android
+      - name: Sync Capacitor
+        run: npx cap sync android
+      - name: Build debug APK
+        working-directory: apps/039-readinessdeck/android
+        run: ./gradlew assembleDebug --stacktrace
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk ReadinessDeck-v0.1.0-debug.apk
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: readinessdeck-android-apk
+          path: apps/039-readinessdeck/ReadinessDeck-v0.1.0-debug.apk
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ReadinessDeck v0.1.0
+          body: |
+            ReadinessDeck v0.1.0.
+
+            Downloads:
+            - Android APK below (debug-signed; enable "Install unknown apps" if prompted).
+            - Windows installer (.exe / .msi) below when the Windows job finishes.
+
+            Note: Windows build is unsigned (free-only) — SmartScreen may warn: More info → Run anyway.
+          files: apps/039-readinessdeck/ReadinessDeck-v0.1.0-debug.apk
+          fail_on_unmatched_files: true
+
+  windows:
+    name: Windows (Tauri)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/039-readinessdeck
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/039-readinessdeck/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/039-readinessdeck/src-tauri -> target
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Generate icons
+        run: npm run icons
+      - name: Build Tauri app (NSIS + MSI)
+        run: npm run tauri:build
+      - name: Collect installers
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          Get-ChildItem -Recurse src-tauri/target/release/bundle -Include *.exe,*.msi | ForEach-Object {
+            $dest = Join-Path dist-release $_.Name
+            Copy-Item $_.FullName $dest -Force
+            Write-Host "Collected $($_.FullName) -> $dest"
+          }
+          Get-ChildItem dist-release
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: readinessdeck-windows
+          path: apps/039-readinessdeck/dist-release/*
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ReadinessDeck v0.1.0
+          files: apps/039-readinessdeck/dist-release/*
+          fail_on_unmatched_files: true
