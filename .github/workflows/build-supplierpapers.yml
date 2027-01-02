@@ -1,13 +1,16 @@
 name: Build SupplierPapers (Android + Windows)
 
 on:
-  workflow_dispatch:
   push:
     tags:
       - "supplierpapers-v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
+
+env:
+  APP_DIR: apps/041-supplierpapers
 
 jobs:
   android:
@@ -26,33 +29,44 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-      - name: Install Android platform and build-tools
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          java-version: "21"
       - name: Install dependencies
-        run: npm ci
-      - name: Build web assets
-        run: npm run build
-      - name: Sync Capacitor Android
+        run: npm ci --ignore-scripts
+      - name: Generate icons
+        run: npm run icons
+      - name: Typecheck + tests + web build
+        run: |
+          npm test
+          npm run build
+      - name: Add Android platform
+        run: npx cap add android
+      - name: Sync Capacitor
         run: npx cap sync android
       - name: Build debug APK
         working-directory: apps/041-supplierpapers/android
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleDebug --stacktrace
       - name: Rename APK
-        run: |
-          mkdir -p dist-artifacts
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist-artifacts/SupplierPapers-debug.apk
-      - uses: actions/upload-artifact@v4
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk SupplierPapers-v0.1.0-debug.apk
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: supplierpapers-android
-          path: apps/041-supplierpapers/dist-artifacts/SupplierPapers-debug.apk
-      - name: Attach APK to release
+          name: supplierpapers-android-apk
+          path: apps/041-supplierpapers/SupplierPapers-v0.1.0-debug.apk
+      - name: Publish to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.ref_name }}" dist-artifacts/SupplierPapers-debug.apk --clobber
+        uses: softprops/action-gh-release@v2
+        with:
+          name: SupplierPapers v0.1.0
+          body: |
+            SupplierPapers v0.1.0.
+
+            Downloads:
+            - Android APK below (debug-signed; enable "Install unknown apps" if prompted).
+            - Windows installer (.exe / .msi) below when the Windows job finishes.
+
+            Note: Windows build is unsigned (free-only) — SmartScreen may warn: More info → Run anyway.
+          files: apps/041-supplierpapers/SupplierPapers-v0.1.0-debug.apk
+          fail_on_unmatched_files: true
 
   windows:
     name: Windows (Tauri)
@@ -68,26 +82,34 @@ jobs:
           cache: npm
           cache-dependency-path: apps/041-supplierpapers/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/041-supplierpapers/src-tauri -> target
       - name: Install dependencies
-        run: npm ci
-      - name: Build Tauri app
+        run: npm ci --ignore-scripts
+      - name: Generate icons
+        run: npm run icons
+      - name: Build Tauri app (NSIS + MSI)
         run: npm run tauri:build
       - name: Collect installers
-        shell: bash
+        shell: pwsh
         run: |
-          mkdir -p dist-artifacts
-          find src-tauri/target/release/bundle -type f \( -name "*-setup.exe" -o -name "*.msi" \) -exec cp {} dist-artifacts/ \;
-          ls -la dist-artifacts
-      - uses: actions/upload-artifact@v4
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          Get-ChildItem -Recurse src-tauri/target/release/bundle -Include *.exe,*.msi | ForEach-Object {
+            $dest = Join-Path dist-release $_.Name
+            Copy-Item $_.FullName $dest -Force
+            Write-Host "Collected $($_.FullName) -> $dest"
+          }
+          Get-ChildItem dist-release
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
         with:
           name: supplierpapers-windows
-          path: apps/041-supplierpapers/dist-artifacts/*
-      - name: Attach Windows installers to release
+          path: apps/041-supplierpapers/dist-release/*
+      - name: Publish to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for f in dist-artifacts/*; do
-            gh release upload "${{ github.ref_name }}" "$f" --clobber
-          done
+        uses: softprops/action-gh-release@v2
+        with:
+          name: SupplierPapers v0.1.0
+          files: apps/041-supplierpapers/dist-release/*
+          fail_on_unmatched_files: true
